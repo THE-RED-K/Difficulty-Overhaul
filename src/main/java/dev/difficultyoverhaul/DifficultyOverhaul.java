@@ -1,11 +1,14 @@
 package dev.difficultyoverhaul;
 
+import dev.difficultyoverhaul.config.ConfigReloadHandler;
 import dev.difficultyoverhaul.config.DifficultyOverhaulConfig;
+import dev.difficultyoverhaul.network.DifficultyOverhaulNetwork;
 import dev.difficultyoverhaul.server.DifficultyOverhaulServer;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
 // 此值须与 gradle.properties 中的 mod_id 及 META-INF/mods.toml 中的 modId 一致
 @Mod(DifficultyOverhaul.MOD_ID)
@@ -26,5 +29,13 @@ public class DifficultyOverhaul {
 
         // 注册服务器生命周期事件（启动时强制将世界难度设为困难）
         MinecraftForge.EVENT_BUS.register(DifficultyOverhaulServer.class);
+
+        // 配置热重载（手改 mode 后同步世界难度与事件）：
+        // ModConfigEvent 实现 IModBusEvent，只能注册在 mod 事件总线上，
+        // 注册到 MinecraftForge.EVENT_BUS 会收不到。
+        FMLJavaModLoadingContext.get().getModEventBus().register(ConfigReloadHandler.class);
+
+        // 网络通道（服务端→客户端模式同步）：必须在构造期注册一次
+        DifficultyOverhaulNetwork.register();
     }
 }

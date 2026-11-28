@@ -128,6 +128,9 @@ tasks.named('jar', Jar).configure {
     // 防御性设置：若打包出现重复 entry（如 refmap），取一份即可
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
+    // MIT 要求分发时附带版权与许可声明：把 LICENSE 打进 jar 根目录
+    from('LICENSE')
+
     manifest {
         attributes([
                 'Specification-Title'     : mod_id,
@@ -189,5 +192,6 @@ tasks.withType(JavaCompile).configureEach {
     // （如 Player.hurt 内内联的 LivingEntity.hurt），编译期 classpath 为原版字节码，
     // 静态校验会误报 "Cannot resolve any target instructions"；运行时注入不受影响。
     // 注意：禁止使用 remap=false 回避，此方案不涉及 remap。
+    options.compilerArgs += ['-Xlint:-removal']
     options.compilerArgs += ['-AdisableTargetValidator=true']
 }

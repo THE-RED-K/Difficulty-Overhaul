@@ -36,9 +36,15 @@ public abstract class DifficultyInstanceMixin {
     }
 
     /**
-     * 原版 calculateDifficulty 存在两处“拍脑袋”分支（HARD 1.0 /其他 0.75、
-     * EASY 额外 *0.5），这些分支依赖不可信的世界难度与本地当年月相，会让新版
-     * 世界开通时难度漂移。此处移除这两处分支并使本地难度与进区块时间解耦。
+     * 接管原版难度计算，去掉两处与本模组语义冲突的枝杈：
+     * <ul>
+     *   <li>区块驻留项在困难难度乘 1.0、其余难度乘 0.75——本模组所有非和平模式
+     *       一律按困难判定，保留该分支会让有效难度无谓地随世界难度档位分层；</li>
+     *   <li>简单难度把区块驻留项再乘 0.5，属于原版对“简单”的额外削弱。</li>
+     * </ul>
+     * 接管后改为纯线性累积（基础 0.75 + 世界时间项 + 区块驻留项 + 月相项），
+     * 有效难度只随驻留时间与月相自然增长，与世界难度档位无关。
+     *
      * @author THEREDK
      * @reason 使用 @Overwrite 彻底接管该方法
      */
@@ -77,7 +83,7 @@ public abstract class DifficultyInstanceMixin {
     }
 
     /**
-     * 方案A：有效难度统一线性保底。
+     * 有效难度保底。
      * <p>
      * 原版 {@link DifficultyInstance#getEffectiveDifficulty()} 直接返回构造函数算好的
      * {@code effectiveDifficulty} 字段。由于基础难度统一为 HARD，该值天然不低于

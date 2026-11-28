@@ -1,7 +1,13 @@
 package dev.difficultyoverhaul.server;
 
 import dev.difficultyoverhaul.DifficultyLevel;
+import dev.difficultyoverhaul.DifficultyOverhaul;
+import dev.difficultyoverhaul.api.DifficultyModeChangedEvent;
+import dev.difficultyoverhaul.api.DifficultyModeChangingEvent;
+import dev.difficultyoverhaul.api.DifficultyProgressionEvent;
+import dev.difficultyoverhaul.api.ProgressionTriggerEvent;
 import dev.difficultyoverhaul.config.DifficultyOverhaulConfig;
+import dev.difficultyoverhaul.network.DifficultyOverhaulNetwork;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
@@ -12,21 +18,36 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.Tags;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
+import net.minecraftforge.event.server.ServerStoppedEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Set;
 
 /**
  * 服务器侧逻辑：模式切换、难度强制、/difficulty 命令注册与模式随进度自动演进。
  */
 public final class DifficultyOverhaulServer {
+    private static final Logger LOGGER = LoggerFactory.getLogger(DifficultyOverhaul.MOD_ID);
+
+    /** 世界难度守卫的检查间隔（tick）：20 tick = 1 秒。 */
+    private static final int DIFFICULTY_GUARD_INTERVAL = 20;
+
     private static final SimpleCommandExceptionType ERROR_INVALID_MODE =
             new SimpleCommandExceptionType(Component.translatable("difficulty_overhaul.commands.invalid_mode"));
     private static final SimpleCommandExceptionType ERROR_DIFFICULTY_LOCKED =
@@ -41,6 +62,33 @@ public final class DifficultyOverhaulServer {
      */
     private static volatile DifficultyLevel pendingNewWorldMode;
 
+    /**
+     * 当前服务器实例上最后一次实际应用的模式。
+     * <p>
+     * 用于配置热重载时判定“配置文件里的模式是否真的换了”：热重载本身也会由本模组
+     * 自己写回配置（{@code ConfigValue#set} 触发 nightconfig autosave → FileWatcher）而触发，
+     * 此时配置值与已应用模式相同，必须直接忽略，避免无意义的世界难度改写与事件派发。
+     * 服务器启动时重置为 {@code null}，避免沿用上一个世界的模式。
+     */
+    private static volatile DifficultyLevel lastAppliedMode;
+
+    /**
+     * 上一次观察到的“配置里的默认模式”（{@code mode} 键）。
+     * <p>
+     * 配置热重载会对整份文件触发，无法区分“改了 mode”与“改了别的项”；
+     * 只有这个值真的变化时，才把新默认值同步到当前世界——否则玩家在游戏内切过的模式
+     * 会因为作者改了个无关选项而被悄悄重置。
+     */
+    private static volatile DifficultyLevel lastConfiguredMode;
+
+    /**
+     * 触发演进的注册 ID 缓存。
+     * <p>
+     * 击杀判定是热路径（刷怪塔每秒几十次），原先每次都查注册表再遍历字符串列表；
+     * 这里缓存成 {@code Set}，配置热重载/服务器启动时置空以重建。
+     */
+    private static volatile Set<String> progressionBossIds;
+
     private DifficultyOverhaulServer() {
     }
 
@@ -49,27 +97,138 @@ public final class DifficultyOverhaulServer {
         pendingNewWorldMode = mode;
     }
 
+    /** 丢弃待应用的新世界模式（创建世界界面被关闭/放弃创建时调用）。 */
+    public static void clearPendingNewWorldMode() {
+        pendingNewWorldMode = null;
+    }
+
     /**
-     * 服务器启动时确保世界难度与当前模式一致：
+     * 服务器启动时解析本存档的模式并应用：
      * 非和平模式一律强制为困难，以兼容其他模组在困难模式下的特殊内容。
-     * 新建世界（创建世界界面刚创建）时以创建界面选择的模式为初始模式；
-     * 其余情况（加载已有世界/局域网/专用服务器）沿用服务器配置中的模式。
      * <p>
-     * 两种分支都统一走 {@link #applyMode}，确保客户端记忆（CLIENT_MODE）同步，
-     * 否则创建世界界面会显示与选项界面/当前生效模式不一致的旧难度。
+     * 模式来源按优先级：
+     * <ol>
+     *   <li>刚由创建世界界面创建的新世界 → 创建界面选择的模式（{@link #pendingNewWorldMode}）；</li>
+     *   <li>存档里已有记录的世界 → 该存档自己的模式（每存档独立）；</li>
+     *   <li>旧存档（本模组升级前创建，无存档数据）→ 以配置中的 {@code mode} 为种子并写入存档。</li>
+     * </ol>
+     * <p>
+     * 这里只应用、<b>不派发</b> {@code DifficultyModeChangingEvent}/{@code ChangedEvent}：
+     * “载入存档”不是一次模式切换，派发会让监听方误以为游戏中发生了变更。
+     * 需要初始化的模组可在 {@code ServerStartedEvent} 里读取
+     * {@code DifficultyOverhaulConfig.getMode()}。
      */
     @SubscribeEvent
     public static void onServerStarting(ServerStartingEvent event) {
         MinecraftServer server = event.getServer();
+        // 新服务器实例：清空上一个世界留下的“已应用模式”记录
+        lastAppliedMode = null;
+
+        progressionBossIds = null;
+        ModeSavedData data = ModeSavedData.get(server);
+        DifficultyLevel mode;
+        String source;
         if (!server.isDedicatedServer() && pendingNewWorldMode != null) {
-            // 单机/局域网且刚由创建世界界面创建：采用创建界面选择的模式并持久化
-            DifficultyLevel mode = pendingNewWorldMode;
+            // 新世界：采用创建界面选择的模式，并写入该存档的数据
+            mode = pendingNewWorldMode;
             pendingNewWorldMode = null;
-            applyMode(server, mode);
+            data.setMode(mode);
+            source = "new world";
+        } else if (data.getMode() != null) {
+            // 已有存档：用该存档自己记录的模式
+            mode = data.getMode();
+            source = "save data";
+        } else {
+            // 旧存档/首次加载：以配置为种子并落盘，保证升级后行为不变
+            mode = DifficultyOverhaulConfig.getConfiguredMode();
+            data.setMode(mode);
+            source = "config (migrated)";
+        }
+
+        DifficultyOverhaulConfig.setRuntimeMode(mode);
+        // 记录当前配置中的默认值，供热重载时判断“作者是否真的改了 mode”
+        lastConfiguredMode = DifficultyOverhaulConfig.getConfiguredMode();
+        if (!server.isDedicatedServer()) {
+            // 客户端记忆同步：创建世界界面下次新建时默认用该档
+            DifficultyOverhaulConfig.setClientMode(mode);
+        }
+        applyDifficulty(server, mode);
+        lastAppliedMode = mode;
+        LOGGER.info("Applied difficulty mode '{}' (source: {}), world difficulty is now {}",
+                mode.getKey(), source, server.getWorldData().getDifficulty());
+        DifficultyOverhaulNetwork.syncToAll(server, mode,
+                DifficultyOverhaulConfig.autoProgressionLockDifficulty());
+    }
+
+    /**
+     * 服务器停止：清理会话状态，避免泄漏到下一个世界。
+     * <p>
+     * {@code pendingNewWorldMode} 在创建世界界面点击“创建”时写入、由
+     * {@link #onServerStarting} 消费；若创建失败/中途放弃则不会被消费，
+     * 一旦残留，之后加载已有世界就会把陈旧模式套上去并覆盖配置。
+     * 创建界面的 {@code onClose} 已负责清一次，这里再兜底一次。
+     */
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        pendingNewWorldMode = null;
+        lastAppliedMode = null;
+        lastConfiguredMode = null;
+        // 丢弃运行时覆盖：回到主菜单后 getMode() 应回退到配置里的“新世界默认值”
+        DifficultyOverhaulConfig.clearRuntimeMode();
+    }
+
+    /**
+     * 玩家登录后立即同步当前模式与锁定状态。
+     * <p>
+     * COMMON 配置不会自动同步到客户端（联机时各自读本地文件），没有这一步的话
+     * 多人客户端只能显示本地过期的模式，非 OP 也无从查询（{@code /difficulty} 的
+     * 修改分支要求权限 2）。登录时补发一次即可保证客户端从第一刻起就是最新值。
+     */
+    @SubscribeEvent
+    public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        // 加载已有世界/专用服务器：沿用服务器配置中的模式（顺带同步客户端记忆）
-        applyMode(server, DifficultyOverhaulConfig.getMode());
+        DifficultyOverhaulNetwork.syncTo(player,
+                DifficultyOverhaulConfig.getMode(),
+                DifficultyOverhaulConfig.autoProgressionLockDifficulty());
+    }
+
+    /**
+     * 世界难度守卫：其他模组/命令绕过本模组改写世界难度后，在 1 秒内校正回当前模式对应的值。
+     * <p>
+     * 为什么需要：{@code DifficultyInstanceMixin} 让缩放始终按困难判定，但
+     * {@code level.getDifficulty()}（其他模组直接读它）与刷怪开关
+     * （{@code MinecraftServer#updateMobSpawningFlags}）仍取决于世界数据，
+     * 漂移后会出现“难度写着普通、怪却按困难刷”的不一致。
+     * <p>
+     * 只写世界难度，不改配置、不派发模式事件（模式本身并未变化）。
+     * 可通过 {@code difficulty_guard.enabled} 关闭。
+     */
+    @SubscribeEvent
+    public static void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        MinecraftServer server = event.getServer();
+        // 先做廉价的取模判断：省掉 19/20 次配置读取（剩下 1/20 才需要读 guard 开关）
+        if (server.getTickCount() % DIFFICULTY_GUARD_INTERVAL != 0) {
+            return;
+        }
+        DifficultyLevel mode = lastAppliedMode;
+        if (mode == null || !DifficultyOverhaulConfig.guardDifficulty()) {
+            return;
+        }
+        Difficulty expected = expectedDifficulty(server, mode);
+        Difficulty actual = server.getWorldData().getDifficulty();
+        if (actual != expected) {
+            server.setDifficulty(expected, true);
+            LOGGER.debug("世界难度被外部改为 {}，已按当前模式 {} 校正为 {}", actual, mode.getKey(), expected);
+        }
+        // 难度锁同样属于“本模组掌控”的状态：被别人解锁就重新锁上，避免原版状态与实际不符
+        if (!server.getWorldData().isDifficultyLocked()) {
+            server.setDifficultyLocked(true);
+        }
     }
 
     /**
@@ -89,10 +248,11 @@ public final class DifficultyOverhaulServer {
         }
         // 仅统计"玩家击败"的击杀，避免环境伤害/指令误杀导致难度失控
         Entity killer = event.getSource().getEntity();
-        if (!(killer instanceof Player)) {
+        if (!(killer instanceof Player player)) {
             return;
         }
-        if (!isProgressionTrigger(killed)) {
+        // 内置触发源优先；不成立时再给其他模组一次机会（见 ProgressionTriggerEvent）
+        if (!isProgressionTrigger(killed) && !postProgressionTriggerEvent(killed, player)) {
             return;
         }
         MinecraftServer server = killed.level().getServer();
@@ -105,6 +265,12 @@ public final class DifficultyOverhaulServer {
             // 已处于最高档，仅提醒
             server.getPlayerList().broadcastSystemMessage(
                     Component.translatable("difficulty_overhaul.progression.max"), false);
+            return;
+        }
+        // 可取消的“演进即将发生”：其他模组可阻止这一次升档（模式/存档/广播都不变）
+        DifficultyProgressionEvent progression =
+                new DifficultyProgressionEvent(killed, player, current, next);
+        if (MinecraftForge.EVENT_BUS.post(progression)) {
             return;
         }
         applyMode(server, next);
@@ -124,8 +290,23 @@ public final class DifficultyOverhaulServer {
     }
 
     private static boolean autoProgressionBossListContains(EntityType<?> type) {
+        Set<String> ids = progressionBossIds;
+        if (ids == null) {
+            ids = Set.copyOf(DifficultyOverhaulConfig.autoProgressionBosses());
+            progressionBossIds = ids;
+        }
         ResourceLocation key = ForgeRegistries.ENTITY_TYPES.getKey(type);
-        return key != null && DifficultyOverhaulConfig.autoProgressionBosses().contains(key.toString());
+        return key != null && ids.contains(key.toString());
+    }
+
+    /**
+     * 内置判定不成立时，给其他模组一次“把这只生物算作演进触发源”的机会。
+     * 见 {@link ProgressionTriggerEvent}。
+     */
+    private static boolean postProgressionTriggerEvent(LivingEntity killed, Player killer) {
+        ProgressionTriggerEvent event = new ProgressionTriggerEvent(killed, killer);
+        MinecraftForge.EVENT_BUS.post(event);
+        return event.isTriggered();
     }
 
     /**
@@ -160,38 +341,188 @@ public final class DifficultyOverhaulServer {
     /**
      * 应用模式的内部实现：写入配置、同步客户端记忆并调整世界难度。
      * 自动演进的步进与服务器启动沿用配置均从此经过，不受难度锁限制。
+     * <p>
+     * 事件的“切换前模式”取配置中的当前值（即持久化的模式）。
      */
     private static void applyMode(MinecraftServer server, DifficultyLevel mode) {
-        DifficultyOverhaulConfig.setMode(mode);
+        applyMode(server, mode, DifficultyOverhaulConfig.getMode(), true);
+    }
+
+    /**
+     * 应用模式的核心实现：唯一的世界难度写入点，也是全部模式事件的派发点。
+     *
+     * @param previous   切换前的模式（用于变更判定与事件；热重载路径下与配置中的新值不同）
+     * @param cancelable 是否允许其他模组通过 {@link DifficultyModeChangingEvent} 否决本次切换
+     *                   （配置文件热重载为权威来源，不可取消）
+     * @return 是否已生效（被否决时返回 false，配置、客户端记忆与世界难度均未改动）
+     */
+    private static boolean applyMode(MinecraftServer server, DifficultyLevel mode,
+                                     DifficultyLevel previous, boolean cancelable) {
+        boolean changed = previous != mode;
+        Difficulty oldVanilla = server.getWorldData().getDifficulty();
+        Difficulty target = targetDifficulty(mode);
+
+        if (changed && cancelable) {
+            DifficultyModeChangingEvent event =
+                    new DifficultyModeChangingEvent(server, previous, mode, oldVanilla, target);
+            if (MinecraftForge.EVENT_BUS.post(event)) {
+                // 被否决：整体不生效，避免“配置新档、难度旧档”的半生效状态
+                return false;
+            }
+        }
+
+        // 模式以存档为唯一事实来源：写进当前世界的数据，而不是改写全局配置
+        // （配置里的 mode 只是“新世界的默认值”，不随游戏内切换而变动）
+        ModeSavedData.get(server).setMode(mode);
+        DifficultyOverhaulConfig.setRuntimeMode(mode);
         if (!server.isDedicatedServer()) {
             DifficultyOverhaulConfig.setClientMode(mode);
         }
         applyDifficulty(server, mode);
+        lastAppliedMode = mode;
+
+        if (changed) {
+            LOGGER.info("Difficulty mode changed: '{}' -> '{}'", previous.getKey(), mode.getKey());
+            // 实际难度以写入后的世界数据为准（极限模式会把非困难值强制为困难）
+            MinecraftForge.EVENT_BUS.post(new DifficultyModeChangedEvent(
+                    server, previous, mode, oldVanilla, server.getWorldData().getDifficulty()));
+        }
+        // 无条件同步：除了模式本身，锁定状态也可能随配置一起变化
+        DifficultyOverhaulNetwork.syncToAll(server, mode,
+                DifficultyOverhaulConfig.autoProgressionLockDifficulty());
+        return true;
     }
 
+    /** 模式对应的原版世界难度目标：和平→和平，其余一律困难。 */
+    private static Difficulty targetDifficulty(DifficultyLevel mode) {
+        return mode == DifficultyLevel.PEACEFUL ? Difficulty.PEACEFUL : Difficulty.HARD;
+    }
+
+    /**
+     * 当前模式下世界难度的期望值。
+     * <p>
+     * 极限模式（Hardcore）下原版 {@code setDifficulty} 会把任何非困难值强制为困难，
+     * 因此期望值同步取困难——否则守卫会每秒重复写同一个值。
+     */
+    private static Difficulty expectedDifficulty(MinecraftServer server, DifficultyLevel mode) {
+        if (server.getWorldData().isHardcore()) {
+            return Difficulty.HARD;
+        }
+        return targetDifficulty(mode);
+    }
+
+    /**
+     * 写入世界难度并锁定难度。
+     * <p>
+     * 为什么要顺带锁定：本模组的模式是难度的唯一权威来源，写入时用的是
+     * {@code forced = true}（绕过原版难度锁）。若 {@code isDifficultyLocked()} 一直是
+     * {@code false}，原版状态就在说谎——玩家看到“难度未锁定”却怎么改都被改回去。
+     * 这里把难度锁同步为 {@code true}，让原版状态与“由本模组掌控”一致；
+     * 若之后有人解锁，守卫会在下一轮重新锁定（见 {@link #onServerTick}）。
+     * <p>
+     * 副作用：难度锁会随存档持久化，卸载本模组后该世界仍处于锁定状态
+     * （需用编辑器或重新安装本模组才能通过界面改动难度）。
+     */
     private static void applyDifficulty(MinecraftServer server, DifficultyLevel mode) {
-        Difficulty target = mode == DifficultyLevel.PEACEFUL ? Difficulty.PEACEFUL : Difficulty.HARD;
+        Difficulty target = expectedDifficulty(server, mode);
         if (server.getWorldData().getDifficulty() != target) {
-            // forced = true：绕过“锁定难度”，保证模组模式切换始终生效
+            // forced = true：保证模组模式切换始终生效
             server.setDifficulty(target, true);
+        }
+        if (!server.getWorldData().isDifficultyLocked()) {
+            server.setDifficultyLocked(true);
         }
     }
 
     /**
-     * 重写原版 /difficulty 命令：支持全部模式名（含原版四个名称）。
+     * 通用配置热重载后的模式同步（由 {@code ConfigReloadHandler} 在服务器线程调用）。
+     * <p>
+     * 仅当配置文件中的模式与当前已应用的模式不同才动作；配置文件是权威来源，
+     * 故不受“自动演进期间锁定难度”约束，也不派发可取消的 Changing 事件
+     * （值已被作者写入文件，无法撤销），只补发 {@link DifficultyModeChangedEvent}。
      */
-    public static void registerDifficultyCommand(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal("difficulty")
-                .requires(source -> source.hasPermission(2))
+    public static void onModeConfigReloaded(MinecraftServer server) {
+        // 配置变了：触发源缓存（boss_list）可能也变了，先作废
+        progressionBossIds = null;
+        DifficultyLevel applied = lastAppliedMode;
+        if (applied == null) {
+            return; // 该服务器尚未应用过模式：交给 ServerStartingEvent 统一处理
+        }
+        // 只比较“配置里的默认值”，运行时模式由存档数据决定，不受配置文件影响
+        DifficultyLevel desired = DifficultyOverhaulConfig.getConfiguredMode();
+        DifficultyLevel observed = lastConfiguredMode;
+        lastConfiguredMode = desired;
+        if (desired == observed) {
+            // 默认值没变（只是改了别的配置项）：仅补一次同步，锁定状态可能变了
+            DifficultyOverhaulNetwork.syncToAll(server, applied,
+                    DifficultyOverhaulConfig.autoProgressionLockDifficulty());
+            return;
+        }
+        if (desired == applied) {
+            return; // 默认值改成了与当前世界相同的一档，无需动作
+        }
+        // 作者显式改了默认值：同步到当前世界（并写入该存档的数据）
+        applyMode(server, desired, applied, false);
+    }
+
+    /** 本模组命令名（权威入口，不与原版/其他模组撞名）。 */
+    public static final String COMMAND_NAME = "difficultyoverhaul";
+
+    /**
+     * 注册本模组命令（{@code RegisterCommandsEvent}，服务器启动构建命令树时触发）。
+     * <p>
+     * 总是注册 {@code /difficultyoverhaul}；仅当 {@code compat.override_vanilla_difficulty_command}
+     * 打开时，额外把 {@code /difficulty} 注册为等价别名（此时原版注册已被
+     * {@code DifficultyCommandMixin} 取消）。
+     * <p>
+     * 为什么别名受开关控制：{@code /difficulty} 是原版命令名，与本模组语义不同
+     * （原版改世界难度，本模组改模式）；若原版命令仍然存在而我们又注册同名节点，
+     * Brigadier 会把两者合并（子节点求并集、同名节点的 executor 被后注册者静默覆盖），
+     * 出现“补全能用但执行到别人身上”的怪异行为。默认不接管，交还原版。
+     */
+    @SubscribeEvent
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+        registerCommand(dispatcher, COMMAND_NAME);
+        if (isVanillaOverrideEnabled()) {
+            registerCommand(dispatcher, "difficulty");
+        }
+    }
+
+    /**
+     * 注册一条完整命令树。
+     * <p>
+     * 查询对<b>所有玩家</b>开放（不需要权限）；修改仍要求权限等级 2。
+     * 原版把整个 {@code /difficulty} 都限制在权限 2，导致普通玩家连“当前是什么难度”
+     * 都问不了——本模组的模式是服务器权威值，查询本身没有副作用，没必要限制。
+     */
+    private static void registerCommand(CommandDispatcher<CommandSourceStack> dispatcher, String name) {
+        dispatcher.register(Commands.literal(name)
+                .executes(DifficultyOverhaulServer::showDifficulty)
                 .then(Commands.argument("difficulty", StringArgumentType.word())
+                        .requires(source -> source.hasPermission(2))
                         .suggests((context, builder) -> {
                             for (DifficultyLevel level : DifficultyLevel.values()) {
                                 builder.suggest(level.getKey());
                             }
                             return builder.buildFuture();
                         })
-                        .executes(DifficultyOverhaulServer::setModeCommand))
-                .executes(DifficultyOverhaulServer::showDifficulty));
+                        .executes(DifficultyOverhaulServer::setModeCommand)));
+    }
+
+    /**
+     * 兼容开关的安全读取。
+     * <p>
+     * {@code DifficultyCommandMixin} 在服务器构建命令树时（原版注册点）会调用本方法，
+     * 此刻万一配置尚未加载（例如配置解析失败），不能让整个服务器启动崩掉——
+     * 按“不接管原版命令”的默认语义处理。
+     */
+    public static boolean isVanillaOverrideEnabled() {
+        try {
+            return DifficultyOverhaulConfig.overrideVanillaDifficultyCommand();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static int showDifficulty(CommandContext<CommandSourceStack> context) {

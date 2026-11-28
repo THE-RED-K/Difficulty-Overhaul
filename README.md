@@ -17,8 +17,15 @@
 - **覆盖式难度按钮**：替换原版选项界面与创建世界界面中的难度按钮，提供覆盖全部模式的循环按钮；极限模式（Hardcore）下仅暴露困难及以上的模式。
 - **创建世界游戏规则预设**：新建 / 导入旧世界时自动为若干游戏规则设定默认值（保留背包、生物破坏、无差别愤怒等），进世界前即可在“游戏规则”界面查看并修改。
 - **模式随进度自动演进**：可选地在击杀 Boss 后自动提升模式档位（和平自动禁用、神明封顶、难度锁定可选）。
-- **重写 `/difficulty` 命令**：支持全部模式名称（含原版 4 个名称），并带补全提示（需权限 2）。
+- **独立命令 `/difficultyoverhaul`**：支持全部模式名称（含原版 4 个名称）并带补全；查询对所有玩家开放，切换需权限 2。原版 `/difficulty` 默认**不接管**（可用 `compat.override_vanilla_difficulty_command` 开启，开启后 `/difficulty` 成为等价别名）。
 - **客户端记忆**：客户端记住创建世界 / 选项界面选择的模式，作为新建世界的初始模式。
+- **对外模式切换事件**：`dev.difficultyoverhaul.api` 提供 `DifficultyModeChangingEvent`（可取消，否决后整体不生效）与 `DifficultyModeChangedEvent`（已生效通知），命令、按钮、自动演进、配置热重载四条路径统一派发。
+- **配置热重载联动**：手改 `config/difficulty_overhaul-common.toml` 里的 `mode` 后，世界难度、客户端记忆与事件会立即跟随，无需重进世界（此前会出现倍率已按新档、世界难度仍停在旧档的半生效状态）。
+- **跨端模式同步**：登录与每次切换后由服务端下发当前模式与锁定状态（COMMON 配置本身不同步），客户端据此显示——F3 调试界面左侧会多一行 `难度模式：xxx`，非 OP 也能用 `/difficultyoverhaul` 查询。
+- **自动演进触发源可扩展**：`dev.difficultyoverhaul.api.ProgressionTriggerEvent` 允许其他模组把自有 Boss 纳入演进触发（内置 `forge:bosses` 标签 / 配置列表判定为否时才派发）。
+- **模式按存档独立**：当前模式存入该存档的 `world/data/difficulty_overhaul.dat`，换世界不再继承上一个存档的模式；配置里的 `mode` 退化为“新世界的默认值”，旧存档首次加载时会以该值自动补写。
+- **难度锁与状态一致**：写入世界难度时同步把原版难度锁设为已锁定，避免“界面显示未锁定、却怎么改都被改回去”；若被外部解锁，守卫会在 1 秒内重新锁定。
+- **可取消的演进事件**：`DifficultyProgressionEvent`（可取消）在自动演进生效前派发，其他模组可阻止某一次升档。
 
 ## 难度模式
 
@@ -65,17 +72,19 @@
 
 配置文件位于 `config/difficulty_overhaul-common.toml`（通用，服务器权威，便于整合包作者直接编辑）与 `config/difficulty_overhaul-client.toml`（客户端记忆 / 创建世界预设）。
 
-- `mode`：当前生效的模式（字符串键，如 `hard`）。
-- `mode_multipliers.<模式>.{damage,health,armor}_multiplier`：各模式的默认倍率，可覆盖上表默认值。
-- `mode_multipliers.<模式>.follow_range`：各模式的怪物索敌视野（格），默认 16 即原版不增强，改大即生效。
+- `mode`：**新建世界的默认模式**（字符串键，如 `hard`）。运行中的世界把模式存在自己的存档数据里（`world/data/difficulty_overhaul.dat`），每个存档独立；游戏内切换只改当前存档。作者在游戏运行中改这个值会立即应用到当前世界并写入该存档。
+- `mode_multipliers.<模式>.{damage,health,armor}_multiplier`：各模式的默认倍率（范围 0.0–100.0），可覆盖上表默认值。
+- `mode_multipliers.<模式>.follow_range`：各模式的怪物索敌视野（格，范围 0–256），默认 16 即原版不增强，改大即生效。
 - `mode_multipliers.<模式>.special_multiplier_floor`：各模式特殊事件倍率下限（0.0–1.0），所有按 `getSpecialMultiplier()` / `getEffectiveDifficulty()` 缩放的概率值最终取值不低于该下限；神明档设为 1.0 即恒满。
 - `global.{damage,health,armor}_enabled`：开启后无视当前模式，统一使用下方全局倍率。
 - `global.{damage,health,armor}_multiplier`：全局倍率（范围 0.0–100.0），仅在对应开关开启时生效。
 - `zombie.chicken_jockey_chance`：僵尸鸡骑士生成概率（0.0–1.0，默认 0.05），同时作用于原版 `finalizeSpawn` 中“骑乘已有鸡”与“生成新鸡”两处掷骰；设为 0.0 时鸡骑士彻底不再生成。
+- `difficulty_guard.enabled`：世界难度守卫开关（默认开）。其他模组/命令改写世界难度后，每秒校正一次回当前模式对应的值（非和平一律困难）；关闭后只在切换模式与服务器启动时写入一次。
 - `auto_progression.enabled`：模式随进度自动演进总开关（默认关）。
 - `auto_progression.use_forge_bosses_tag`：击杀拥有 `forge:bosses` 标签的生物是否触发演进（默认开）。
 - `auto_progression.boss_list`：额外触发演进的生物注册 ID 列表（默认空）。
 - `auto_progression.lock_difficulty`：演进期间锁定难度，玩家无法手动调整（默认开）。
+- `compat.override_vanilla_difficulty_command`：是否接管原版 `/difficulty`（默认 **false**）。关闭时原版命令保持原样、本模组只用 `/difficultyoverhaul`；开启后取消原版注册，`/difficulty` 成为等价别名。改动需重进世界。
 - 小僵尸概率（`zombieBabyChance`）：由 Forge 内置配置提供，模组不重复定义。
 
 客户端配置文件 `config/difficulty_overhaul-client.toml`：
@@ -87,16 +96,18 @@
 ## 命令
 
 ```
-/difficulty            # 查询当前模式
-/difficulty <模式键>   # 切换到指定模式（如 /difficulty god）
+/difficultyoverhaul              # 查询当前模式（所有玩家可用）
+/difficultyoverhaul <模式键>     # 切换到指定模式（需权限 2，如 /difficultyoverhaul god）
 ```
 
-支持补全，可用键即上表的 10 个 `key`。需要权限等级 2（默认仅管理员 / 局域网 OP）。
+支持补全，可用键即上表的 10 个 `key`。查询不需要权限（所有玩家可用）；切换需要权限等级 2（默认仅管理员 / 局域网 OP）。
+
+> 命令名用 `difficultyoverhaul` 而非原版 `difficulty`，是为了避免与其他模组/脚本争抢同一个命令名。原版 `/difficulty` 默认**不被接管**：它仍然存在，但它设置的难度会在 1 秒内被 `difficulty_guard` 校正回当前模式对应的值（即原版命令实际不生效），本模组的模式不受影响。若需要让旧脚本/习惯继续可用，把 `compat.override_vanilla_difficulty_command` 设为 `true`，此时原版注册被取消，`/difficulty` 成为 `/difficultyoverhaul` 的等价别名。
 
 ## 切换方式
 
 - **单机 / 局域网**：选项界面（Esc → 选项）与创建世界界面（“游戏”标签页）中的难度按钮可循环切换全部模式；创建世界时选择的模式会作为新世界的初始模式。
-- **多人联机**：玩家通过 `/difficulty` 命令（需权限 2）由服务器统一切换。
+- **多人联机**：玩家通过 `/difficultyoverhaul` 命令（需权限 2）由服务器统一切换。
 
 ## 技术实现
 
@@ -105,7 +116,9 @@
 - `DifficultyOverhaul`：主类，注册通用 / 客户端配置与服务器事件。
 - `DifficultyLevel`：10 种模式的枚举，含键、默认倍率（伤害 / 血量 / 护甲 / 索敌 / 特殊倍率下限）、显示名与介绍。
 - `config/DifficultyOverhaulConfig`：Forge 通用 / 客户端配置，含各模式倍率、索敌视野、特殊倍率下限、全局开关、僵尸概率与自动演进。
-- `server/DifficultyOverhaulServer`：模式切换、世界难度强制（`setDifficulty(..., true)` 绕过锁定）、`/difficulty` 命令注册、新建世界初始模式处理与模式随进度自动演进。
+- `server/DifficultyOverhaulServer`：模式切换、世界难度强制（`setDifficulty(..., true)` 绕过锁定）、`/difficultyoverhaul` 命令注册（`/difficulty` 为可选兼容别名）、世界难度守卫、登录同步、新建世界初始模式处理与模式随进度自动演进。
+- `server/ModeSavedData`：存档级当前模式（`world/data/difficulty_overhaul.dat`），每个存档独立。
+- `api/`：对外事件（`DifficultyModeChangingEvent` / `DifficultyModeChangedEvent` / `ProgressionTriggerEvent` / `DifficultyProgressionEvent`）与 `MixinPriorities`。
 - `client/DifficultyOverhaulClient`：构建覆盖全部模式的循环按钮。
 - `FollowRangeHelper`：刷新生物 `NearestAttackableTargetGoal` 的索敌判定（非 Mixin，供 `MobMixin` 调用）。
 - `mixin/`：
@@ -114,7 +127,7 @@
   - `MobMixin`：生物生成后应用血量 / 护甲倍率与怪物索敌视野。
   - `NearestAttackableTargetGoalMixin`：索敌判定访问器（配合 `MobMixin` 刷新）。
   - `ZombieMixin`：僵尸鸡骑士生成概率配置化（`@ModifyConstant` 替换 `finalizeSpawn` 中两处 `0.05D`）。
-  - `DifficultyCommandMixin`：重写 `/difficulty` 命令注册。
+  - `DifficultyCommandMixin`：可选地取消原版 `/difficulty` 注册（受 `compat.override_vanilla_difficulty_command` 控制，默认不取消）。
   - `OptionsScreenMixin` / `CreateWorldScreenMixin` / `CreateWorldScreenGameTabMixin`：替换原版难度按钮；后者通过 `GridLayout*` 访问器在创建世界网格布局中精确定位并替换难度按钮。
   - `GridLayout*Accessor`：访问 `GridLayout` 私有字段的 Mixin 访问器。
   - `WorldCreationDefaultsMixin`：创建 / 导入世界时应用 `world_creation_defaults` 游戏规则预设（`keep_wallet` 通过反射按需访问可选前置，避免织入期 NPE）。
