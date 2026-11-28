@@ -6,8 +6,6 @@ import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.ai.goal.WrappedGoal;
 import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
 
-import java.util.ArrayList;
-
 /**
  * 索敌判定刷新工具（对应 Farsighted Mobs 的 FixFollowRange / AttributeChanger，LGPL）。
  * <p>
@@ -23,7 +21,9 @@ public final class FollowRangeHelper {
 
     /** 按新索敌距离重建该选择器中全部 NearestAttackableTargetGoal 的目标判定。 */
     public static void refresh(GoalSelector targetSelector, double followRange) {
-        for (WrappedGoal wrapped : new ArrayList<>(targetSelector.getAvailableGoals())) {
+        // 直接遍历：这里只改目标判定对象内部的字段，不会改动 goal 集合本身，
+        // 无需像原先那样为每次生成复制一份 ArrayList（省掉每只怪一次分配+拷贝）。
+        for (WrappedGoal wrapped : targetSelector.getAvailableGoals()) {
             Goal goal = wrapped.getGoal();
             if (goal instanceof NearestAttackableTargetGoal<?> targetGoal) {
                 NearestAttackableTargetGoalMixin accessor = (NearestAttackableTargetGoalMixin) (Object) targetGoal;

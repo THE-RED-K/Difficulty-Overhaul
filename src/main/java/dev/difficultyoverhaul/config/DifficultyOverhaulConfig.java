@@ -1,7 +1,10 @@
 package dev.difficultyoverhaul.config;
 
 import dev.difficultyoverhaul.DifficultyLevel;
+import dev.difficultyoverhaul.DifficultyOverhaul;
 import net.neoforged.neoforge.common.ModConfigSpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -23,8 +26,16 @@ import java.util.Map;
 public final class DifficultyOverhaulConfig {
     public static final ModConfigSpec SPEC;
 
-    /** 当前生效的模式（字符串键） */
+    /** 配置中的模式（字符串键）：新世界的默认值；当前世界的模式存于该存档的 SavedData */
     public static final ModConfigSpec.ConfigValue<String> MODE;
+
+    /** 运行时生效模式的覆盖值；null 表示尚未进入世界，回退到配置值。 */
+    private static volatile DifficultyLevel runtimeMode;
+
+    /** 上一次告警过的非法 mode 原始值（用于去重，避免每次读取都打日志）。 */
+    private static volatile String lastWarnedModeKey = "";
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DifficultyOverhaul.MOD_ID);
 
     private static final Map<DifficultyLevel, ModConfigSpec.ConfigValue<Double>> DAMAGE_MULTS = new EnumMap<>(DifficultyLevel.class);
     private static final Map<DifficultyLevel, ModConfigSpec.ConfigValue<Double>> HEALTH_MULTS = new EnumMap<>(DifficultyLevel.class);
@@ -79,6 +90,20 @@ public final class DifficultyOverhaulConfig {
      */
     public static final ModConfigSpec.DoubleValue ZOMBIE_CHICKEN_JOCKEY_CHANCE;
 
+    /**
+     * 世界难度守卫开关（默认开启）：其他模组/命令绕过本模组改写世界难度后，
+     * 在 1 秒内把它校正回当前模式对应的值（非和平模式一律困难）。
+     */
+    public static final ModConfigSpec.BooleanValue DIFFICULTY_GUARD_ENABLED;
+
+    /**
+     * 是否接管原版 {@code /difficulty} 命令（默认关闭）。
+     * <p>
+     * 关闭时原版命令保持原样，本模组只提供 {@code /difficultyoverhaul}；
+     * 打开后取消原版注册，{@code /difficulty} 作为 {@code /difficultyoverhaul} 的兼容别名。
+     */
+    public static final ModConfigSpec.BooleanValue COMPAT_OVERRIDE_VANILLA_DIFFICULTY;
+
     /** 客户端配置：记住客户端当前选择的模式（创建世界界面与选项界面的初始值） */
     public static final ModConfigSpec CLIENT_SPEC;
 
@@ -102,112 +127,151 @@ public final class DifficultyOverhaulConfig {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 
         MODE = builder
-                .comment("当前生效的模式（world difficulty preset）",
-                        "可选值: " + modeNames())
+                .comment("Default mode for newly created worlds (world difficulty preset).",
+                        "A running world stores its own mode in that world's save data, so every world",
+                        "keeps the mode it was created with. Editing this value while a world is loaded",
+                        "also applies it to the current world and to that world's save data.",
+                        "Available values: " + modeNames())
                 .define("mode", DifficultyLevel.NORMAL.getKey());
 
-        builder.comment("各模式倍率（相对普通模式）。",
-                        "伤害倍率在玩家受伤入口按原版 scalesWithDifficulty() 判定统一放大怪物伤害",
-                        "（非玩家生物造成的近战/远程/爆炸，以及火焰/岩浆/仙人掌等 ALWAYS 类伤害；",
-                        "玩家间伤害与摔落/溺水等 NEVER 环境伤害不缩放），普通模式即与原版普通难度一致。",
-                        "血量/护甲倍率直接乘以生成时的基础属性值。",
-                        "索敌视野 follow_range 为敌对生物（Monster）生成时的基础索敌距离（格）；",
-                        "默认 16 即与原版一致（不增强），改大即生效，如普通模式改为 40 则普通难度的生物也会按 40 格索敌。")
+        builder.comment("Per-mode multipliers, relative to the normal mode.",
+                        "Damage multiplier is applied at the player hurt entry point to every monster-caused",
+                        "damage that scalesWithDifficulty() (melee/ranged/explosion from non-player mobs,",
+                        "plus ALWAYS-type sources such as fire, lava and cactus). Player-vs-player damage",
+                        "and NEVER-type environmental damage (fall, drowning, ...) are not scaled, so the",
+                        "normal mode matches vanilla normal difficulty exactly.",
+                        "Health and armor multipliers multiply the base attribute value at spawn time.",
+                        "follow_range is the base target-acquisition range (in blocks) of hostile mobs",
+                        "(Monster). 16 keeps vanilla behaviour (no boost); raise it to extend the range,",
+                        "e.g. setting normal to 40 makes normal-difficulty mobs acquire targets at 40 blocks.")
                 .push("mode_multipliers");
         for (DifficultyLevel level : DifficultyLevel.values()) {
             builder.push(level.getKey());
-            DAMAGE_MULTS.put(level, builder.define("damage_multiplier", level.getDefaultDamageMult()));
-            HEALTH_MULTS.put(level, builder.define("health_multiplier", level.getDefaultHealthMult()));
-            ARMOR_MULTS.put(level, builder.define("armor_multiplier", level.getDefaultArmorMult()));
-            FOLLOW_RANGES.put(level, builder.define("follow_range", level.getDefaultFollowRange()));
-            SPECIAL_MULTIPLIER_FLOORS.put(level, builder.comment("特殊事件倍率下限（0.0~1.0）。",
-                            "所有按原版 getSpecialMultiplier() 缩放的概率值（如僵尸拾取战利品、",
-                            "点燃/饥饿时长、骷髅陷阱马生成等）最终取值不低于该下限；GOD 设为 1.0 即恒满。")
+            // 全部倍率都用 defineInRange 约束：无范围时填负数会让生物获得负血量/负护甲
+            DAMAGE_MULTS.put(level, builder.defineInRange("damage_multiplier", level.getDefaultDamageMult(), 0.0D, 100.0D));
+            HEALTH_MULTS.put(level, builder.defineInRange("health_multiplier", level.getDefaultHealthMult(), 0.0D, 100.0D));
+            ARMOR_MULTS.put(level, builder.defineInRange("armor_multiplier", level.getDefaultArmorMult(), 0.0D, 100.0D));
+            FOLLOW_RANGES.put(level, builder.defineInRange("follow_range", level.getDefaultFollowRange(), 0.0D, 256.0D));
+            SPECIAL_MULTIPLIER_FLOORS.put(level, builder.comment("Special event multiplier floor (0.0 ~ 1.0).",
+                            "Every probability scaled by vanilla getSpecialMultiplier() (e.g. zombie",
+                            "picking up loot, ignition/hunger duration, skeleton trap horse spawn) never",
+                            "drops below this floor; GOD with 1.0 means those probabilities are always maxed out.")
                     .defineInRange("special_multiplier_floor", level.getDefaultSpecialMultiplierFloor(), 0.0D, 1.0D));
             builder.pop();
         }
         builder.pop();
 
-        builder.comment("全局统一倍率开关：开启后无视当前模式，统一使用下方全局倍率（仍可配置）。")
+        builder.comment("Global multiplier overrides: when enabled, the global value below is used for",
+                        "every mode instead of the per-mode value.")
                 .push("global");
-        GLOBAL_DAMAGE_ENABLED = builder.comment("开启后所有模式伤害统一按全局伤害倍率。").define("damage_enabled", false);
-        GLOBAL_HEALTH_ENABLED = builder.comment("开启后所有模式血量统一按全局血量倍率。").define("health_enabled", false);
-        GLOBAL_ARMOR_ENABLED = builder.comment("开启后所有模式护甲统一按全局护甲倍率。").define("armor_enabled", false);
-        GLOBAL_DAMAGE_MULT = builder.comment("全局伤害倍率。").defineInRange("damage_multiplier", 1.0D, 0.0D, 100.0D);
-        GLOBAL_HEALTH_MULT = builder.comment("全局血量倍率。").defineInRange("health_multiplier", 1.0D, 0.0D, 100.0D);
-        GLOBAL_ARMOR_MULT = builder.comment("全局护甲倍率。").defineInRange("armor_multiplier", 1.0D, 0.0D, 100.0D);
+        GLOBAL_DAMAGE_ENABLED = builder.comment("Use the global damage multiplier for every mode.").define("damage_enabled", false);
+        GLOBAL_HEALTH_ENABLED = builder.comment("Use the global health multiplier for every mode.").define("health_enabled", false);
+        GLOBAL_ARMOR_ENABLED = builder.comment("Use the global armor multiplier for every mode.").define("armor_enabled", false);
+        GLOBAL_DAMAGE_MULT = builder.comment("Global damage multiplier.").defineInRange("damage_multiplier", 1.0D, 0.0D, 100.0D);
+        GLOBAL_HEALTH_MULT = builder.comment("Global health multiplier.").defineInRange("health_multiplier", 1.0D, 0.0D, 100.0D);
+        GLOBAL_ARMOR_MULT = builder.comment("Global armor multiplier.").defineInRange("armor_multiplier", 1.0D, 0.0D, 100.0D);
         builder.pop();
 
-        builder.comment("模式随进度自动演进：击败 Boss 或列表中的生物后自动提升模式难度。",
-                        "总开关关闭后，本小节其余配置项全部失效。",
-                        "注意：当前模式为和平时自动禁用演进（击杀 Boss 不会提升难度，难度锁同时失效，",
-                        "以便玩家手动切回其他模式）；神明（最高档）封顶不再提升。")
+        builder.comment("Auto progression: raise the mode after defeating a boss or one of the listed",
+                        "entities. When the master switch is off, everything in this section is ignored.",
+                        "Progression is disabled while the current mode is peaceful (boss kills do not",
+                        "raise the mode, and the difficulty lock is released so players can switch back);",
+                        "GOD is the highest mode and is never exceeded.")
                 .push("auto_progression");
         AUTO_PROGRESSION_ENABLED = builder
-                .comment("模式随进度自动演进总开关。默认关闭；关闭后本小节其余配置全部失效。")
+                .comment("Master switch for auto progression. Default: false; when off, the rest of this section is ignored.")
                 .define("enabled", false);
         AUTO_PROGRESSION_USE_FORGE_BOSSES_TAG = builder
-                .comment("击杀拥有 forge:bosses 标签的生物是否触发难度演进。默认开启。",
-                        "NeoForge 预置该标签，整合包可在 data/neoforge/tags/entity_types/bosses.json 中追加",
-                        "监守者/远古守卫者等自有 Boss；关闭后仅下方 boss_list 中的生物能触发演进。")
+                .comment("Whether defeating an entity in the neoforge:bosses tag triggers progression. Default: true.",
+                        "NeoForge ships that tag; modpacks can add their own bosses (warden, elder guardian, ...)",
+                        "in data/neoforge/tags/entity_types/bosses.json. When disabled, only entities in",
+                        "boss_list below can trigger progression.")
                 .define("use_forge_bosses_tag", true);
         AUTO_PROGRESSION_BOSSES = builder
-                .comment("触发难度演进的生物注册 ID 列表（默认空）。",
-                        "填写形如 minecraft:wither / modid:boss 的注册 ID，击杀列表内生物即应用自动演进，",
-                        "不受 use_forge_bosses_tag 开关影响。")
+                .comment("Extra entity ids that trigger progression (default: empty).",
+                        "Use registry ids such as minecraft:wither or modid:boss; defeating any listed",
+                        "entity applies progression regardless of use_forge_bosses_tag.")
                 .defineList("boss_list", new ArrayList<>(), element -> element instanceof String);
         AUTO_PROGRESSION_LOCK_DIFFICULTY = builder
-                .comment("自动演进期间锁定难度：玩家无法手动调整模式（相当于原版的难度锁按钮开启），",
-                        "命令与按钮都会被拦截，只能由击杀 Boss 自动演进。默认开启。")
+                .comment("Lock manual mode changes during auto progression (like the vanilla difficulty",
+                        "lock button): commands and the button are rejected, only boss kills can raise",
+                        "the mode. Default: true.")
                 .define("lock_difficulty", true);
         builder.pop();
 
         BABY_ZOMBIE_CHANCE = builder
-                .comment("小僵尸生成概率（0.0~1.0，默认 0.05 即原版 5%）。",
-                        "每只僵尸在生成时按该概率独立掷骰决定是否为小僵尸；",
-                        "配置为 0.0 时小僵尸完全无法生成（仅影响原版掷骰入口，兼容小僵尸变体）。")
+                .comment("Baby zombie spawn chance (0.0 ~ 1.0, vanilla default 0.05 = 5%).",
+                        "Each zombie rolls independently at spawn to decide whether it is a baby;",
+                        "set 0.0 to disable baby zombies entirely (only the vanilla roll entry point is",
+                        "replaced, so baby zombie variants stay compatible).")
                 .defineInRange("baby_zombie_chance", 0.05D, 0.0D, 1.0D);
 
-        builder.comment("僵尸鸡骑士生成概率（所有模式统一）。",
-                        "原版在 Zombie#finalizeSpawn 中对“骑乘附近已有鸡”与“生成新鸡”分别独立掷骰的概率均为 5%",
-                        "（连续两次 nextFloat() < 0.05D）；此处将两处统一替换为该配置值。",
-                        "设为 0.0 时鸡骑士彻底不再生成，但小僵尸本身不受影响。")
+        builder.comment("Zombie chicken jockey spawn chance (all modes).",
+                        "Vanilla Zombie#finalizeSpawn rolls 5% twice, independently: once for riding a",
+                        "nearby chicken and once for spawning a new chicken (two nextFloat() < 0.05D",
+                        "checks). Both rolls are replaced by this value. Set 0.0 to disable chicken",
+                        "jockeys entirely; baby zombies themselves are unaffected.")
                 .push("zombie");
-        ZOMBIE_CHICKEN_JOCKEY_CHANCE = builder.comment("僵尸鸡骑士生成概率（0.0~1.0，同时作用于骑乘已有鸡/生成新鸡两处掷骰）。")
+        ZOMBIE_CHICKEN_JOCKEY_CHANCE = builder.comment("Chicken jockey chance (0.0 ~ 1.0), used for both the 'ride an existing chicken' and the 'spawn a new chicken' roll.")
                 .defineInRange("chicken_jockey_chance", 0.05D, 0.0D, 1.0D);
+        builder.pop();
+
+        builder.comment("World difficulty guard: once per second, re-applies the world difficulty",
+                        "expected by the current mode if something else changed it (hard for every",
+                        "non-peaceful mode, peaceful for the peaceful mode).",
+                        "When disabled, the difficulty is only written on mode changes and server start.")
+                .push("difficulty_guard");
+        DIFFICULTY_GUARD_ENABLED = builder
+                .comment("Enable the world difficulty guard. Default: true.")
+                .define("enabled", true);
+        builder.pop();
+
+        builder.comment("Compatibility switches for other mods.")
+                .push("compat");
+        COMPAT_OVERRIDE_VANILLA_DIFFICULTY = builder
+                .comment("Take over the vanilla /difficulty command. Default: false.",
+                        "false: vanilla /difficulty is registered as usual (any difficulty it sets is",
+                        "corrected back by difficulty_guard, so it effectively does nothing); the mod's",
+                        "own command is /difficultyoverhaul.",
+                        "true: vanilla registration is cancelled and /difficulty becomes an alias of",
+                        "/difficultyoverhaul (keeps old scripts and habits working).",
+                        "Note: requires reloading the world (the command tree is built on server start).")
+                .define("override_vanilla_difficulty_command", false);
         builder.pop();
 
         SPEC = builder.build();
 
         ModConfigSpec.Builder clientBuilder = new ModConfigSpec.Builder();
         CLIENT_MODE = clientBuilder
-                .comment("客户端记住的当前模式（创建世界界面与选项界面的初始值；",
-                        "集成服务器新建世界时以此作为初始模式并写入服务器配置）")
+                .comment("Mode remembered on the client (initial value of the create-world and options",
+                        "screens; used as the initial mode when an integrated server creates a new world",
+                        "and then written into the server config).")
                 .define("mode", DifficultyLevel.NORMAL.getKey());
 
-        clientBuilder.comment("创建世界/导入旧世界时默认游戏规则的预设值，",
-                        "在“选项 / 游戏规则”界面进世界前即可看到并可修改（不剥夺选择权）。")
+        clientBuilder.comment("Default game rule presets applied when creating or importing a world;",
+                        "they stay visible and editable in the 'Options / Game Rules' screen before",
+                        "entering the world, so the player keeps the final say.")
                 .push("world_creation_defaults");
         WORLD_CREATION_DEFAULTS_ENABLED = clientBuilder
-                .comment("创建世界界面游戏规则预设总开关，关闭即回到原版新建世界默认值。")
+                .comment("Master switch for the game rule presets. When off, vanilla new-world defaults are used.")
                 .define("enabled", true);
         WORLD_CREATION_KEEP_INVENTORY = clientBuilder
-                .comment("保留背包（keepInventory）游戏规则默认值。默认 true。")
+                .comment("Default keepInventory. Default: true.")
                 .define("keep_inventory", true);
         WORLD_CREATION_MOB_GRIEFING = clientBuilder
-                .comment("生物破坏（mobGriefing）游戏规则默认值。默认 false。")
+                .comment("Default mobGriefing. Default: false.")
                 .define("mob_griefing", false);
         WORLD_CREATION_UNIVERSAL_ANGER = clientBuilder
-                .comment("无差别愤怒（universalAnger）游戏规则默认值；",
-                        "true 时敌对生物会无视激怒来源，攻击半径内任意玩家。默认 false（维持原版）。")
+                .comment("Default universalAnger; when true, hostile mobs ignore the anger source and",
+                        "attack any player in range. Default: false (vanilla behaviour).")
                 .define("universal_anger", false);
         WORLD_CREATION_FORGIVE_DEAD_PLAYERS = clientBuilder
-                .comment("宽恕死亡玩家（forgiveDeadPlayers）游戏规则默认值；",
-                        "true 时怪物在目标玩家死亡后不再持续愤怒。默认 true（维持原版）。")
+                .comment("Default forgiveDeadPlayers; when true, mobs stop being angry after their target",
+                        "dies. Default: true (vanilla behaviour).")
                 .define("forgive_dead_players", true);
         WORLD_CREATION_KEEP_WALLET = clientBuilder
-                .comment("钱包模组（Lightman's Currency）keepWallet 游戏规则默认值；",
-                        "仅当 lightmanscurrency 作为可选前置装载时生效。默认 true。")
+                .comment("Default keepWallet for Lightman's Currency; only effective when",
+                        "lightmanscurrency is installed as an optional dependency. Default: true.")
                 .define("keep_wallet", true);
         clientBuilder.pop();
         CLIENT_SPEC = clientBuilder.build();
@@ -224,30 +288,121 @@ public final class DifficultyOverhaulConfig {
         return sb.toString().trim();
     }
 
-    /** 当前模式，解析失败时回退到普通。 */
+    /**
+     * 运行时生效的模式。
+     * <p>
+     * 服务器会把当前世界的模式读进 {@link #runtimeMode}（每个存档独立，存于
+     * {@code SavedData}），因此本方法返回的是“当前世界真正生效的模式”；
+     * 尚未进入世界（主菜单、客户端尚未同步）时回退到配置文件里的默认值。
+     */
     public static DifficultyLevel getMode() {
-        DifficultyLevel level = DifficultyLevel.byKey(MODE.get());
-        return level == null ? DifficultyLevel.NORMAL : level;
+        DifficultyLevel runtime = runtimeMode;
+        if (runtime != null) {
+            return runtime;
+        }
+        return getConfiguredMode();
     }
 
-    /** 由服务器在模式切换时调用。 */
-    public static void setMode(DifficultyLevel level) {
-        MODE.set(level.getKey());
+    /**
+     * 配置文件里记录的模式（新世界的默认值）。
+     * <p>
+     * 与 {@link #getMode()} 的区别：本方法永远返回 toml 里的值，不受运行时覆盖影响；
+     * 用于“新建世界用哪个模式”以及“作者手改默认值后是否需要同步到当前世界”的判定。
+     */
+    public static DifficultyLevel getConfiguredMode() {
+        String raw = MODE.get();
+        DifficultyLevel level = DifficultyLevel.byKey(raw);
+        if (level == null) {
+            // 只在值发生变化时告警一次：本方法会被每次受伤/生物生成调用，不能刷屏
+            if (!raw.equals(lastWarnedModeKey)) {
+                lastWarnedModeKey = raw;
+                LOGGER.warn("Unknown mode '{}' in config, falling back to '{}'. Valid values: {}",
+                        raw, DifficultyLevel.NORMAL.getKey(), modeNames());
+            }
+            return DifficultyLevel.NORMAL;
+        }
+        return level;
+    }
+
+    /** 设置运行时生效的模式（服务器读取存档数据/切换模式时调用）。 */
+    public static void setRuntimeMode(DifficultyLevel level) {
+        runtimeMode = level;
+    }
+
+    /** 清除运行时覆盖（服务器停止时调用），使 {@link #getMode()} 回退到配置值。 */
+    public static void clearRuntimeMode() {
+        runtimeMode = null;
+    }
+
+    /**
+     * 某一档模式下最终生效的全部数值（全局开关已合并）。
+     *
+     * @param damage       伤害倍率
+     * @param health       血量倍率
+     * @param armor        护甲倍率
+     * @param followRange  怪物基础索敌距离（格）
+     * @param specialFloor 特殊事件倍率下限
+     */
+    public record ModeTuning(double damage, double health, double armor,
+                             double followRange, double specialFloor) {
+    }
+
+    /** 已解析的每档数值；null 表示需要重建（配置加载后、热重载后）。 */
+    private static volatile Map<DifficultyLevel, ModeTuning> tunings;
+
+    /**
+     * 使 {@link #tunings} 失效，下次读取时重新解析。
+     * <p>
+     * 由 {@code ConfigReloadHandler} 在配置热重载后调用：`ConfigValue#get()` 需要按 path
+     * 遍历配置树并做类型转换，而受伤/生成/难度实例构造都是热路径，故缓存成单次解析。
+     */
+    public static void invalidateTunings() {
+        tunings = null;
+    }
+
+    private static ModeTuning tuning(DifficultyLevel level) {
+        Map<DifficultyLevel, ModeTuning> map = tunings;
+        if (map == null) {
+            map = resolveTunings();
+            tunings = map;
+        }
+        return map.get(level);
+    }
+
+    private static Map<DifficultyLevel, ModeTuning> resolveTunings() {
+        // 全局开关只读一次：10 档共用同一份结果
+        boolean useGlobalDamage = GLOBAL_DAMAGE_ENABLED.get();
+        boolean useGlobalHealth = GLOBAL_HEALTH_ENABLED.get();
+        boolean useGlobalArmor = GLOBAL_ARMOR_ENABLED.get();
+        double globalDamage = GLOBAL_DAMAGE_MULT.get();
+        double globalHealth = GLOBAL_HEALTH_MULT.get();
+        double globalArmor = GLOBAL_ARMOR_MULT.get();
+
+        Map<DifficultyLevel, ModeTuning> map = new EnumMap<>(DifficultyLevel.class);
+        for (DifficultyLevel level : DifficultyLevel.values()) {
+            map.put(level, new ModeTuning(
+                    useGlobalDamage ? globalDamage : DAMAGE_MULTS.get(level).get(),
+                    useGlobalHealth ? globalHealth : HEALTH_MULTS.get(level).get(),
+                    useGlobalArmor ? globalArmor : ARMOR_MULTS.get(level).get(),
+                    FOLLOW_RANGES.get(level).get(),
+                    SPECIAL_MULTIPLIER_FLOORS.get(level).get()));
+        }
+        return map;
     }
 
     /** 某模式最终生效的伤害倍率（全局开关优先）。 */
     public static double damageMult(DifficultyLevel level) {
-        return GLOBAL_DAMAGE_ENABLED.get() ? GLOBAL_DAMAGE_MULT.get() : DAMAGE_MULTS.get(level).get();
+        return tuning(level).damage();
     }
 
     /** 某模式最终生效的血量倍率（全局开关优先）。 */
     public static double healthMult(DifficultyLevel level) {
-        return GLOBAL_HEALTH_ENABLED.get() ? GLOBAL_HEALTH_MULT.get() : HEALTH_MULTS.get(level).get();
+        return tuning(level).health();
     }
 
     /** 某模式最终生效的护甲倍率（全局开关优先）。 */
     public static double armorMult(DifficultyLevel level) {
-        return GLOBAL_ARMOR_ENABLED.get() ? GLOBAL_ARMOR_MULT.get() : ARMOR_MULTS.get(level).get();
+        return tuning(level).armor();
     }
 
     /**
@@ -258,7 +413,7 @@ public final class DifficultyOverhaulConfig {
      * 按 40 格索敌。不提供全局开关，避免破坏逐模式语义。
      */
     public static double followRange(DifficultyLevel level) {
-        return FOLLOW_RANGES.get(level).get();
+        return tuning(level).followRange();
     }
 
     /**
@@ -270,12 +425,22 @@ public final class DifficultyOverhaulConfig {
      * 骷髅陷阱马）也不会低于该值（GOD 默认 1.0 即概率恒满；CASUAL/PEACEFUL 默认 0.0 即无保底）。
      */
     public static double specialMultiplierFloor(DifficultyLevel level) {
-        return SPECIAL_MULTIPLIER_FLOORS.get(level).get();
+        return tuning(level).specialFloor();
     }
 
     /** 僵尸鸡骑士生成概率（0.0~1.0，全局统一）。 */
     public static double zombieChickenJockeyChance() {
         return ZOMBIE_CHICKEN_JOCKEY_CHANCE.get();
+    }
+
+    /** 世界难度守卫是否开启（其他来源改写世界难度后是否自动校正）。 */
+    public static boolean guardDifficulty() {
+        return DIFFICULTY_GUARD_ENABLED.get();
+    }
+
+    /** 是否接管原版 {@code /difficulty} 命令（默认关闭）。 */
+    public static boolean overrideVanillaDifficultyCommand() {
+        return COMPAT_OVERRIDE_VANILLA_DIFFICULTY.get();
     }
 
     /** 模式随进度自动演进总开关是否开启。 */

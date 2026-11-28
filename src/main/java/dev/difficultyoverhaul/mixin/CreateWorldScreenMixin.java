@@ -30,4 +30,18 @@ public abstract class CreateWorldScreenMixin {
         // 未手动选择时即为当前生效模式（setMode 会同步 CLIENT_MODE），两者一致。
         DifficultyOverhaulServer.setPendingNewWorldMode(DifficultyOverhaulConfig.getClientMode());
     }
+
+    /**
+     * 创建界面被关闭/放弃创建时丢弃待应用模式。
+     * <p>
+     * 失败路径（{@code createFreshLevel} 抛异常或建目录失败）不会启动服务器，
+     * 待应用值会一直残留；若之后加载已有世界，就会被当作新世界初始模式覆盖该世界。
+     * <p>
+     * 成功创建时本界面是被 {@code Minecraft#setScreen} 直接替换的（不走 {@code onClose}），
+     * 且 {@code ServerStartingEvent} 已消费该值，故此处清理不影响正常流程。
+     */
+    @Inject(method = "onClose", at = @At("HEAD"))
+    private void difficultyOverhaul$clearPendingNewWorldMode(CallbackInfo ci) {
+        DifficultyOverhaulServer.clearPendingNewWorldMode();
+    }
 }

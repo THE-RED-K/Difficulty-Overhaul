@@ -18,7 +18,8 @@
     "WorldCreationDefaultsMixin",
     "GridLayoutAccessor",
     "GridLayoutTabAccessor",
-    "GridLayoutCellInhabitantAccessor"
+    "GridLayoutCellInhabitantAccessor",
+    "DebugScreenOverlayMixin"
   ],
   "injectors": {
     "defaultRequire": 1
