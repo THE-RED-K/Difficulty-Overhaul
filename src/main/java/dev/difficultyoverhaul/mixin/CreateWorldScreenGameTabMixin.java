@@ -26,6 +26,8 @@ import java.util.List;
  * 选择结果同步到世界难度（非和平一律困难），并记忆到客户端配置，
  * 供集成服务器新建世界时作为初始模式。
  */
+// GameTab 在 Mojang 映射下是包私有内部类，无法用类字面量引用，只能用字符串 targets；
+// 运行时 Mixin 会对它报 "should be specified in value" 的提示性警告，可忽略。
 @Mixin(targets = "net.minecraft.client.gui.screens.worldselection.CreateWorldScreen$GameTab")
 public abstract class CreateWorldScreenGameTabMixin {
 

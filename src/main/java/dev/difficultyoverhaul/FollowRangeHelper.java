@@ -1,3 +1,10 @@
+/*
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * 本文件改编自 Farsighted Mobs（https://github.com/Sindarin27/farsighted-mobs，
+ * Copyright (c) 2020 Sindarin27，LGPL-3.0-only）的代码。原始代码已被修改，
+ * 修改内容见项目根目录 THIRD-PARTY-NOTICES.md。
+ */
 package dev.difficultyoverhaul;
 
 import dev.difficultyoverhaul.mixin.NearestAttackableTargetGoalMixin;

@@ -128,8 +128,10 @@ tasks.named('jar', Jar).configure {
     // 防御性设置：若打包出现重复 entry（如 refmap），取一份即可
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
-    // MIT 要求分发时附带版权与许可声明：把 LICENSE 打进 jar 根目录
+    // LGPL-3.0 要求分发时附带许可证全文；第三方声明同样随 jar 分发
     from('LICENSE')
+    from('LICENSE-GPL-3.0.txt')
+    from('THIRD-PARTY-NOTICES.md')
 
     manifest {
         attributes([

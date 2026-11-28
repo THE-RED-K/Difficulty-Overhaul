@@ -23,7 +23,7 @@ displayName="${mod_name}" #mandatory
 # 作者
 authors="${mod_authors}" #optional
 # 简介（可选）
-#credits="" #optional
+credits="Follow-range handling adapted from Farsighted Mobs by Sindarin27 (LGPL-3.0-only)" #optional
 
 # 描述（多行，由 gradle.properties 注入）
 description='''${mod_description}'''

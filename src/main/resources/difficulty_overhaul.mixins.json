@@ -6,6 +6,7 @@
   "refmap": "difficulty_overhaul.refmap.json",
   "mixins": [
     "DifficultyInstanceMixin",
+    "DifficultyInstanceFloorMixin",
     "DifficultyCommandMixin",
     "MobMixin",
     "NearestAttackableTargetGoalMixin",

@@ -81,6 +81,16 @@ public final class DifficultyOverhaulConfig {
      * （相当于原版的难度锁按钮开启，命令与按钮都会被拦截），只能由击杀 Boss 自动演进。
      */
     public static final ForgeConfigSpec.BooleanValue AUTO_PROGRESSION_LOCK_DIFFICULTY;
+    /**
+     * 击杀一个触发源生物获得的难度点数（默认 10000.0，即默认击杀 1 个 Boss 直接升 1 档）。
+     * 支持 1 位小数：设为 0.1 时最多需要 10 万次击杀才能攒满一档，设为 0.0 则击杀不再累计点数。
+     * 点数按存档保存，手动切换模式不会清空。
+     */
+    public static final ForgeConfigSpec.DoubleValue AUTO_PROGRESSION_POINTS_PER_BOSS;
+    /**
+     * 每提升一档模式所需的难度点数（默认 10000.0，支持 1 位小数，最小 0.1）。
+     */
+    public static final ForgeConfigSpec.DoubleValue AUTO_PROGRESSION_POINTS_PER_LEVEL;
 
     /**
      * 世界难度守卫开关（默认开启）：其他模组/命令绕过本模组改写世界难度后，
@@ -222,6 +232,16 @@ public final class DifficultyOverhaulConfig {
                         "lock button): commands and the button are rejected, only boss kills can raise",
                         "the mode. Default: true.")
                 .define("lock_difficulty", true);
+        AUTO_PROGRESSION_POINTS_PER_BOSS = builder
+                .comment("Difficulty points granted by one boss kill. Default: 10000.0, so one kill",
+                        "raises exactly one mode step. One decimal place is supported (rounded to 0.1):",
+                        "0.1 makes a step need up to 100000 kills, 0.0 stops kills from adding points.",
+                        "Points are stored per world and are kept when the mode is changed manually.")
+                .defineInRange("points_per_boss", 10000.0D, 0.0D, 1000000000.0D);
+        AUTO_PROGRESSION_POINTS_PER_LEVEL = builder
+                .comment("Difficulty points required for one mode step. Default: 10000.0.",
+                        "One decimal place is supported (rounded to 0.1, minimum 0.1).")
+                .defineInRange("points_per_level", 10000.0D, 0.1D, 1000000000.0D);
         builder.pop();
 
         SPEC = builder.build();
@@ -459,6 +479,24 @@ public final class DifficultyOverhaulConfig {
     /** 自动演进期间是否锁定手动调整难度（未激活时恒为 false）。 */
     public static boolean autoProgressionLockDifficulty() {
         return autoProgressionActive() && AUTO_PROGRESSION_LOCK_DIFFICULTY.get();
+    }
+
+    /**
+     * 击杀一个触发源生物获得的难度点数，换算为 0.1 点的整数倍（即“十分位”计数，避免浮点累积误差）。
+     * 配置值四舍五入到 1 位小数；未激活时恒为 0。
+     */
+    public static long autoProgressionPointsPerBossTenths() {
+        if (!autoProgressionActive()) {
+            return 0L;
+        }
+        return Math.max(0L, Math.round(AUTO_PROGRESSION_POINTS_PER_BOSS.get() * 10.0D));
+    }
+
+    /**
+     * 每提升一档模式所需的难度点数，换算为 0.1 点的整数倍；最小 0.1（防止除零/无限升档）。
+     */
+    public static long autoProgressionPointsPerLevelTenths() {
+        return Math.max(1L, Math.round(AUTO_PROGRESSION_POINTS_PER_LEVEL.get() * 10.0D));
     }
 
     /** 客户端记住的模式，解析失败时回退到普通。 */
