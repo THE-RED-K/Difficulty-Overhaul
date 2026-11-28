@@ -17,15 +17,19 @@ package dev.difficultyoverhaul.api;
  *       由于 {@code injectors.defaultRequire = 1}，这会直接导致游戏启动崩溃。</li>
  *   <li>反过来，{@code @Overwrite} 之间的冲突是"<b>先写入者胜出</b>"：后写入者被
  *       {@code Method overwrite conflict ... Skipping method} 跳过。因此低优先级同时保证
- *       本模组的接管不会被别的 {@code @Overwrite} 取代 —— 两头都稳。</li>
+ *       本模组的接管不会被别的 {@code @Overwrite} 取代 —— 两头都稳。
+ *       实测依据：NAS（New Armor System）在整合包中的同类冲突即由低优先级接管胜出，
+ *       后写入者的覆盖被跳过。</li>
  * </ol>
  *
  * <p><b>使用范围（2026-11-21 起）</b>：本版唯一接管型 mixin 是
  * {@code DifficultyInstanceMixin#calculateDifficulty}（移除原版两处"拍脑袋"分支），
  * 使用 {@link #TAKE_OVER_FINAL}（{@code -Integer.MAX_VALUE}）——必须<b>最先写入</b>，
  * 任何模组都不能取代或早于它；其它模组的注入仍可叠加其上（注入方优先级只需严格大于该值，恒成立）。
- * 其余 mixin 都是注入 / 重定向类型，一律保持默认优先级 1000 —— 若把它们也压低，
- * 本模组自己的注入会变成"底层"，反而可能被模组后写入的 {@code @Overwrite} 冲掉。
+ * 其余 mixin 都是注入 / 重定向类型，保持默认优先级 1000 —— 若把它们也压低，
+ * 本模组自己的注入会先于其它模组写入，反而可能在后续注入链的改写中被覆盖。
+ * 例外是“只做下限保底”的 {@code DifficultyInstanceFloorMixin}：它取 {@link #INJECT_LATE}（1500），
+ * 以确保其它模组在 RETURN 处的改写先生效，本模组只把结果抬到下限。
  *
  * <p>Mixin 默认优先级是 1000，生态中绝大多数 mixin 配置都使用默认值（实测某大型整合包 793 个配置：
  * 792 个 1000、1 个 {@code Integer.MAX_VALUE}，无一低于 1000）—— 这是"低于默认值即可让外部注入叠加"
@@ -57,6 +61,16 @@ public final class MixinPriorities {
     public static final int TAKE_OVER_FINAL = -Integer.MAX_VALUE;
 
     public static final int WRAPPER = 750;
+
+    /**
+     * 后置注入（晚于默认 1000 应用）：供“只做上抬 / 下限”的保底类使用。
+     *
+     * <p>这类注入不是在改写原值，而是在其它模组改写后的结果上取 max。取默认 1000 时，
+     * 本模组会与其它模组同级、按注册顺序抢占执行权，取消式注入可能把别人的 RETURN 注入
+     * 整段跳过（实测：majrusz-library 在 {@code getSpecialMultiplier} 的 RETURN 处派发事件，
+     * 被本模组原先的 HEAD 取消吞掉）。提升到 1500 可保证别人先改、本模组只兜底。
+     */
+    public static final int INJECT_LATE = 1500;
 
     /**
      * 最高优先级（最后应用）：供"必须最后定案"的守卫类使用。
