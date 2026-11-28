@@ -23,6 +23,7 @@
   "difficulty_overhaul.commands.difficulty_locked": "Difficulty is locked while auto progression is active",
   "difficulty_overhaul.commands.world_difficulty_locked": "World difficulty is locked in this world: only multipliers were applied",
   "difficulty_overhaul.difficulty_locked": "Difficulty is locked (cannot be adjusted during auto progression)",
+  "difficulty_overhaul.commands.progression_points": "Progression points: %s / %s",
   "difficulty_overhaul.progression.level_up": "Difficulty mode has auto-progressed to: %s",
   "difficulty_overhaul.progression.max": "Already at the highest difficulty mode",
   "difficulty_overhaul.debug.mode": "Difficulty mode: %s",

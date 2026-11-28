@@ -37,6 +37,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -247,7 +248,9 @@ public final class DifficultyOverhaulServer {
 
     /**
      * 模式随进度自动演进：监听生物死亡事件，击杀来源为玩家且被杀生物属于触发源时，
-     * 将模式沿难度方向提升一档（Enum 顺序）。
+     * 为该存档累积难度点数，点数攒够“每档所需点数”才把模式沿难度方向提升一档（Enum 顺序）。
+     * 默认 {@code points_per_boss = points_per_level = 10000.0}，因此默认击杀 1 个 Boss 正好升 1 档；
+     * 把每只点数配成 0.1 时最多需要 10 万次击杀。
      * 和平模式自动禁用演进（见 {@link DifficultyOverhaulConfig#autoProgressionActive}），
      * 最高档（神明）封顶不再提升。
      */
@@ -274,22 +277,36 @@ public final class DifficultyOverhaulServer {
             return;
         }
         DifficultyLevel current = DifficultyOverhaulConfig.getMode();
-        DifficultyLevel next = nextProgressionLevel(current);
-        if (next == null) {
-            // 已处于最高档，仅提醒
+        if (nextProgressionLevel(current) == null) {
+            // 已处于最高档，仅提醒（也不再累积点数）
             server.getPlayerList().broadcastSystemMessage(
                     Component.translatable("difficulty_overhaul.progression.max"), false);
             return;
         }
-        // 可取消的“演进即将发生”：其他模组可阻止这一次升档（模式/存档/广播都不变）
-        DifficultyProgressionEvent progression =
-                new DifficultyProgressionEvent(killed, player, current, next);
-        if (MinecraftForge.EVENT_BUS.post(progression)) {
-            return;
+
+        // 难度点数：先按本次击杀加点，再逐档结算（点数可能一次攒够多档）
+        ModeSavedData data = ModeSavedData.get(server);
+        long pointsPerLevel = DifficultyOverhaulConfig.autoProgressionPointsPerLevelTenths();
+        data.addProgressionPointsTenths(DifficultyOverhaulConfig.autoProgressionPointsPerBossTenths());
+
+        DifficultyLevel next;
+        while (data.getProgressionPointsTenths() >= pointsPerLevel
+                && (next = nextProgressionLevel(current)) != null) {
+            // 可取消的“演进即将发生”：其他模组可阻止这一次升档（模式/点数/广播都不变，点数留待下次）
+            DifficultyProgressionEvent progression =
+                    new DifficultyProgressionEvent(killed, player, current, next);
+            if (MinecraftForge.EVENT_BUS.post(progression)) {
+                break;
+            }
+            // 切换前事件同样可取消；未生效时不扣点数
+            if (!applyMode(server, next, current, true)) {
+                break;
+            }
+            data.addProgressionPointsTenths(-pointsPerLevel);
+            server.getPlayerList().broadcastSystemMessage(
+                    Component.translatable("difficulty_overhaul.progression.level_up", next.getDisplayName()), false);
+            current = next;
         }
-        applyMode(server, next);
-        server.getPlayerList().broadcastSystemMessage(
-                Component.translatable("difficulty_overhaul.progression.level_up", next.getDisplayName()), false);
     }
 
     /**
@@ -540,11 +557,29 @@ public final class DifficultyOverhaulServer {
         }
     }
 
+    /**
+     * 查询当前模式（命令根节点的默认执行分支，**不设任何权限要求**，所有玩家可用）。
+     * <p>
+     * 自动演进开启时额外输出当前存档的难度点数与每档阈值，让“还差多少才升档”是可见信息
+     * 而不是隐藏数字；该附加行同样随查询分支对所有人开放。
+     */
     private static int showDifficulty(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
         DifficultyLevel mode = DifficultyOverhaulConfig.getMode();
         source.sendSuccess(() -> Component.translatable("commands.difficulty.query", mode.getDisplayName()), false);
+        if (DifficultyOverhaulConfig.autoProgressionEnabled()) {
+            ModeSavedData data = ModeSavedData.get(source.getServer());
+            long points = data.getProgressionPointsTenths();
+            long required = DifficultyOverhaulConfig.autoProgressionPointsPerLevelTenths();
+            source.sendSuccess(() -> Component.translatable("difficulty_overhaul.commands.progression_points",
+                    formatPoints(points), formatPoints(required)), false);
+        }
         return mode.ordinal();
+    }
+
+    /** 把以 0.1 点为单位的整数格式化为 1 位小数的点数文本。 */
+    private static String formatPoints(long tenths) {
+        return String.format(Locale.ROOT, "%.1f", tenths / 10.0D);
     }
 
     private static int setModeCommand(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
