@@ -125,6 +125,9 @@ public final class DifficultyOverhaulServer {
 
         progressionBossIds = null;
         ModeSavedData data = ModeSavedData.get(server);
+        // 迁移判定必须在写入本世界模式之前：此刻 data.getMode() != null
+        // 才说明“旧版本管理过这个世界”（旧版本会无条件给它加难度锁）
+        boolean previouslyManaged = data.getMode() != null;
         DifficultyLevel mode;
         String source;
         if (!server.isDedicatedServer() && pendingNewWorldMode != null) {
@@ -142,6 +145,17 @@ public final class DifficultyOverhaulServer {
             mode = DifficultyOverhaulConfig.getConfiguredMode();
             data.setMode(mode);
             source = "config (migrated)";
+        }
+
+        // 早期版本无条件把世界难度锁上（那批锁不是玩家意图，且原版不可逆），
+        // 升级后一次性解除；此后锁只由玩家设置，模组不再写（见 applyDifficulty）。
+        if (!data.isUnlockApplied()) {
+            data.setUnlockApplied(true);
+            if (previouslyManaged && server.getWorldData().isDifficultyLocked()) {
+                server.setDifficultyLocked(false);
+                LOGGER.warn("Removed a difficulty lock left by an earlier version (one time only; "
+                        + "world difficulty is managed by the mod again unless you lock it yourself)");
+            }
         }
 
         DifficultyOverhaulConfig.setRuntimeMode(mode);
@@ -215,15 +229,15 @@ public final class DifficultyOverhaulServer {
         if (mode == null || !DifficultyOverhaulConfig.guardDifficulty()) {
             return;
         }
+        // 玩家锁定了本世界难度：守卫不再纠正（“不可更改”对模组自身同样成立，见 applyDifficulty）
+        if (server.getWorldData().isDifficultyLocked()) {
+            return;
+        }
         Difficulty expected = expectedDifficulty(server, mode);
         Difficulty actual = server.getWorldData().getDifficulty();
         if (actual != expected) {
-            server.setDifficulty(expected, true);
+            server.setDifficulty(expected, false);
             LOGGER.debug("世界难度被外部改为 {}，已按当前模式 {} 校正为 {}", actual, mode.getKey(), expected);
-        }
-        // 难度锁同样属于“本模组掌控”的状态：被别人解锁就重新锁上，避免原版状态与实际不符
-        if (!server.getWorldData().isDifficultyLocked()) {
-            server.setDifficultyLocked(true);
         }
     }
 
@@ -410,25 +424,26 @@ public final class DifficultyOverhaulServer {
     }
 
     /**
-     * 写入世界难度并锁定难度。
+     * 按当前模式写入世界难度。
      * <p>
-     * 为什么要顺带锁定：本模组的模式是难度的唯一权威来源，写入时用的是
-     * {@code forced = true}（绕过原版难度锁）。若 {@code isDifficultyLocked()} 一直是
-     * {@code false}，原版状态就在说谎——玩家看到“难度未锁定”却怎么改都被改回去。
-     * 这里把难度锁同步为 {@code true}，让原版状态与“由本模组掌控”一致；
-     * 若之后有人解锁，守卫会在下一轮重新锁定（见 {@link #onServerTick}）。
+     * <b>锁定即让位</b>：原版难度锁的语义是“这个世界难度不可更改”（原版通过禁用难度按钮
+     * 实现）。既然不可更改，本模组也必须连自己都不写——否则该语义就是假的。
+     * 因此锁定后这里直接返回，世界难度冻结在锁定时刻的值。
      * <p>
-     * 副作用：难度锁会随存档持久化，卸载本模组后该世界仍处于锁定状态
-     * （需用编辑器或重新安装本模组才能通过界面改动难度）。
+     * 锁定期间模式仍可切换：伤害/血量/护甲/索敌/特殊倍率下限都按模式实时读取，
+     * 不依赖世界难度档位，只是不再改写 {@code level.getDifficulty()}。
+     * <p>
+     * 模组自身<b>从不</b>写难度锁：锁由玩家通过原版锁图标设置，因此天然按存档独立、
+     * 不会跨世界生效；早期版本遗留的锁由 {@link ModeSavedData} 的一次性迁移解除。
      */
     private static void applyDifficulty(MinecraftServer server, DifficultyLevel mode) {
+        if (server.getWorldData().isDifficultyLocked()) {
+            return;
+        }
         Difficulty target = expectedDifficulty(server, mode);
         if (server.getWorldData().getDifficulty() != target) {
-            // forced = true：保证模组模式切换始终生效
-            server.setDifficulty(target, true);
-        }
-        if (!server.getWorldData().isDifficultyLocked()) {
-            server.setDifficultyLocked(true);
+            // 未锁定时用非强制写入即可；强制（forced=true）只用于绕过锁，而锁定世界我们已经让位
+            server.setDifficulty(target, false);
         }
     }
 
@@ -542,6 +557,11 @@ public final class DifficultyOverhaulServer {
         setMode(context.getSource().getServer(), mode);
         context.getSource().sendSuccess(
                 () -> Component.translatable("commands.difficulty.success", mode.getDisplayName()), true);
+        // 世界难度被玩家锁定：模式已生效但难度不会被改写，明确告知避免误解
+        if (context.getSource().getServer().getWorldData().isDifficultyLocked()) {
+            context.getSource().sendSuccess(
+                    () -> Component.translatable("difficulty_overhaul.commands.world_difficulty_locked"), false);
+        }
         return mode.ordinal();
     }
 }

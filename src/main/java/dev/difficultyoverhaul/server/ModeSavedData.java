@@ -17,8 +17,12 @@ import net.minecraft.world.level.saveddata.SavedData;
  * <p>兼容旧存档：数据不存在时由 {@code DifficultyOverhaulServer#onServerStarting}
  * 以配置值作为种子写入，因此升级后第一次进入旧世界仍沿用原来的全局模式。
  *
+ * <p>{@code unlockApplied} 是一次性迁移标记：早期版本会无条件把世界难度锁上，
+ * 那批锁不是玩家意图且不可逆，升级后需要解除一次；用该标记保证只解一次，
+ * 之后玩家自己锁定的世界会被正常尊重。
+ *
  * <p>1.21.1 的 {@link SavedData} 通过 {@link SavedData.Factory} 注册反序列化函数，
- * {@code save} 额外接收 {@link HolderLookup.Provider}（本模组只存一个字符串，用不到）。
+ * {@code save} 额外接收 {@link HolderLookup.Provider}（本模组只存字符串与布尔，用不到）。
  *
  * @author THEREDK
  */
@@ -27,6 +31,7 @@ public final class ModeSavedData extends SavedData {
     /** 数据文件名（不含扩展名）：world/data/difficulty_overhaul.dat */
     private static final String DATA_NAME = "difficulty_overhaul";
     private static final String MODE_KEY = "mode";
+    private static final String UNLOCK_APPLIED_KEY = "unlock_applied";
 
     private static final SavedData.Factory<ModeSavedData> FACTORY = new SavedData.Factory<>(
             ModeSavedData::new,
@@ -35,11 +40,15 @@ public final class ModeSavedData extends SavedData {
     /** null 表示该存档还没有记录（旧存档首次加载）。 */
     private DifficultyLevel mode;
 
+    /** 是否已经执行过“解除旧版本遗留难度锁”的一次性迁移。 */
+    private boolean unlockApplied;
+
     public ModeSavedData() {
     }
 
-    public ModeSavedData(DifficultyLevel mode) {
+    public ModeSavedData(DifficultyLevel mode, boolean unlockApplied) {
         this.mode = mode;
+        this.unlockApplied = unlockApplied;
     }
 
     /** 从存档读取；键缺失或非法（例如手动改坏了存档、模式枚举被删）时视为未记录。 */
@@ -47,7 +56,7 @@ public final class ModeSavedData extends SavedData {
         DifficultyLevel level = tag.contains(MODE_KEY, Tag.TAG_STRING)
                 ? DifficultyLevel.byKey(tag.getString(MODE_KEY))
                 : null;
-        return new ModeSavedData(level);
+        return new ModeSavedData(level, tag.getBoolean(UNLOCK_APPLIED_KEY));
     }
 
     @Override
@@ -55,6 +64,7 @@ public final class ModeSavedData extends SavedData {
         if (mode != null) {
             tag.putString(MODE_KEY, mode.getKey());
         }
+        tag.putBoolean(UNLOCK_APPLIED_KEY, unlockApplied);
         return tag;
     }
 
@@ -66,6 +76,17 @@ public final class ModeSavedData extends SavedData {
     /** 写入模式并标记为待保存（世界下次保存时落盘）。 */
     public void setMode(DifficultyLevel mode) {
         this.mode = mode;
+        setDirty();
+    }
+
+    /** 是否已经执行过旧版本遗留锁的一次性解除。 */
+    public boolean isUnlockApplied() {
+        return unlockApplied;
+    }
+
+    /** 记录一次性迁移已完成并待保存。 */
+    public void setUnlockApplied(boolean unlockApplied) {
+        this.unlockApplied = unlockApplied;
         setDirty();
     }
 
