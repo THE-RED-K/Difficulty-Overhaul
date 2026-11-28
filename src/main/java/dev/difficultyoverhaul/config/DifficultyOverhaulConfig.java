@@ -175,7 +175,9 @@ public final class DifficultyOverhaulConfig {
         builder.comment("World difficulty guard: once per second, re-applies the world difficulty",
                         "expected by the current mode if something else changed it (hard for every",
                         "non-peaceful mode, peaceful for the peaceful mode).",
-                        "When disabled, the difficulty is only written on mode changes and server start.")
+                        "When disabled, the difficulty is only written on mode changes and server start.",
+                        "Worlds whose difficulty the player locked are never touched: the lock means",
+                        "'do not change this world's difficulty', and the mod honours it as well.")
                 .push("difficulty_guard");
         DIFFICULTY_GUARD_ENABLED = builder
                 .comment("Enable the world difficulty guard. Default: true.")

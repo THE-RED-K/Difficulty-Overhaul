@@ -21,6 +21,7 @@
   "difficulty_overhaul.mode.god.info": "The world itself fights back. Mobs deal 2.5x damage, their armor is unbreakable, they see farther, and hunger never rests. Only the worthy survive.",
   "difficulty_overhaul.commands.invalid_mode": "Unknown difficulty mode. Valid modes: peaceful, casual, easy, normal, advanced, hard, expert, master, grandmaster, god",
   "difficulty_overhaul.commands.difficulty_locked": "Difficulty is locked while auto progression is active",
+  "difficulty_overhaul.commands.world_difficulty_locked": "World difficulty is locked in this world: only multipliers were applied",
   "difficulty_overhaul.difficulty_locked": "Difficulty is locked (cannot be adjusted during auto progression)",
   "difficulty_overhaul.progression.level_up": "Difficulty mode has auto-progressed to: %s",
   "difficulty_overhaul.progression.max": "Already at the highest difficulty mode",
