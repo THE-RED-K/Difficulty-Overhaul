@@ -3,7 +3,7 @@
 一个面向 **Minecraft NeoForge 1.21.1**（Java 21）的难度系统扩展模组，用一套可精细配置的多档模式取代原版只有 4 档（和平 / 简单 / 普通 / 困难）的难度体系，并修复原版难度缩放的若干缺陷。
 
 > 另有同一仓库的 [1.20.1 Forge 分支](https://github.com/THE-RED-K/Difficulty-Overhaul/tree/main)：`Difficulty-Overhaul-1.20.1-Forge`，功能完全对齐，唯一差异见文末。
-> mod_id：`difficulty_overhaul` ｜ 许可证：MIT ｜ 构建：ModDevGradle 2.0.147 + NeoForge 21.1.251 + Parchment 映射（Java 21）
+> mod_id：`difficulty_overhaul` ｜ 许可证：LGPL-3.0-only ｜ 构建：ModDevGradle 2.0.147 + NeoForge 21.1.251 + Parchment 映射（Java 21）
 
 ## 功能特性
 
@@ -16,7 +16,7 @@
 - **僵尸概率配置化**：小僵尸概率（`baby_zombie_chance`，替换原版 `getSpawnAsBabyOdds` 固定 5% 掷骰）与僵尸鸡骑士概率（`zombie.chicken_jockey_chance`，替换原版 `finalizeSpawn` 中两处独立的 5% 掷骰）均可配置，可单独关闭。
 - **覆盖式难度按钮**：替换原版选项界面与创建世界界面中的难度按钮，提供覆盖全部模式的循环按钮；极限模式（Hardcore）下仅暴露困难及以上的模式。
 - **创建世界游戏规则预设**：新建 / 导入旧世界时自动为若干游戏规则设定默认值（保留背包、生物破坏、无差别愤怒等），进世界前即可在“游戏规则”界面查看并修改。
-- **模式随进度自动演进**：可选地在击杀 Boss 后自动提升模式档位（和平自动禁用、神明封顶、难度锁定可选）。
+- **模式随进度自动演进**：可选地按击杀 Boss 累积难度点数，攒满 10000 点（默认即 1 个 Boss）升 1 档（和平自动禁用、神明封顶、难度锁定可选；点数与每档阈值均支持 1 位小数，最低 0.1 点/杀即 10 万杀一档）。
 - **独立命令 `/difficultyoverhaul`**：支持全部模式名称（含原版 4 个名称）并带补全；查询对所有玩家开放，切换需权限 2。原版 `/difficulty` 默认**不接管**（可用 `compat.override_vanilla_difficulty_command` 开启，开启后 `/difficulty` 成为等价别名）。
 - **客户端记忆**：客户端记住创建世界 / 选项界面选择的模式，作为新建世界的初始模式。
 - **对外模式切换事件**：`dev.difficultyoverhaul.api` 提供 `DifficultyModeChangingEvent`（可取消，否决后整体不生效）与 `DifficultyModeChangedEvent`（已生效通知），命令、按钮、自动演进、配置热重载四条路径统一派发。
@@ -86,6 +86,8 @@
 - `auto_progression.use_forge_bosses_tag`：击杀拥有 `forge:bosses` 标签的生物是否触发演进（默认开）。
 - `auto_progression.boss_list`：额外触发演进的生物注册 ID 列表（默认空）。
 - `auto_progression.lock_difficulty`：演进期间锁定难度，玩家无法手动调整（默认开）。
+- `auto_progression.points_per_boss`：每击杀一个触发源生物获得的难度点数（默认 10000.0，支持 1 位小数）。默认值即“杀 1 个 Boss 升 1 档”；设为 0.1 时最多需 10 万次击杀才升 1 档，设为 0.0 则击杀不再累计点数。
+- `auto_progression.points_per_level`：每提升一档模式所需的难度点数（默认 10000.0，最小 0.1）。超出部分保留到下一档；点数按存档保存在 `world/data/difficulty_overhaul.dat` 中，手动切换模式不清空，升至神明后不再累积。
 - `compat.override_vanilla_difficulty_command`：是否接管原版 `/difficulty`（默认 **false**）。关闭时原版命令保持原样、本模组只用 `/difficultyoverhaul`；开启后取消原版注册，`/difficulty` 成为等价别名。改动需重进世界。
 
 客户端配置文件 `config/difficulty_overhaul-client.toml`：
@@ -97,7 +99,7 @@
 ## 命令
 
 ```
-/difficultyoverhaul              # 查询当前模式（所有玩家可用）
+/difficultyoverhaul              # 查询当前模式与自动演进点数进度（所有玩家可用，无权限要求）
 /difficultyoverhaul <模式键>     # 切换到指定模式（需权限 2，如 /difficultyoverhaul god）
 ```
 
@@ -142,3 +144,11 @@
 - 加载器 / 语言版本：1.20.1 为 Forge 47.x / Java 17（ForgeGradle 6 + MixinGradle 0.7.38），本分支为 NeoForge 21.1.251 / Java 21（ModDevGradle 2.0.147）。
 - 小僵尸概率：1.20.1 沿用 Forge 内置 `zombieBabyChance` 配置；本分支无内置配置，改由 `ZombieMixin` 注入 `getSpawnAsBabyOdds`，读取本模组新增的 `baby_zombie_chance` 配置项（默认 0.05）。
 - `DifficultyInstance` 构造函数：1.20.1 为 `(Difficulty, Difficulty, long, long, float)`，本分支简化为 `(Difficulty, long, long, float)`，注入点不变。
+
+## 许可与致谢
+
+本模组以 **LGPL-3.0-only** 发布（早期版本为 MIT）。`MobMixin` 的索敌视野部分、`NearestAttackableTargetGoalMixin` 与 `FollowRangeHelper` 改编自 [Farsighted Mobs](https://github.com/Sindarin27/farsighted-mobs)（作者 Sindarin27，Copyright (c) 2020，LGPL-3.0-only）；按其协议要求，包含该部分代码的整体因此以 LGPL-3.0 发布。具体改编内容见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+- `LICENSE` 为 LGPLv3 全文，`LICENSE-GPL-3.0.txt` 为 LGPLv3 所援引的 GPLv3 全文，二者与 `THIRD-PARTY-NOTICES.md` 均会随 jar 自动打入根目录。
+- 完整对应源码：<https://github.com/THE-RED-K/Difficulty-Overhaul>。
+- 整合包可直接收录本模组；若二次分发 jar，请保留 jar 内的许可与声明文件。
