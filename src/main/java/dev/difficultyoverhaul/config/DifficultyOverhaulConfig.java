@@ -55,6 +55,8 @@ public final class DifficultyOverhaulConfig {
     public static final ForgeConfigSpec.DoubleValue RD_TIME_SCALE_DAYS;
     /** 区域难度权重：[世界年龄, 区块驻留, 月相]，按总和归一化。 */
     public static final ForgeConfigSpec.ConfigValue<List<? extends Double>> RD_WEIGHTS;
+    /** 局部门指数：区块驻留度 C 的 e 次方乘入 RD；0=关闭，1=原版式局部性。 */
+    public static final ForgeConfigSpec.DoubleValue RD_LOCAL_FAMILIARITY_EXPONENT;
     /** 拾取装备概率系数（乘以 CRD）。 */
     public static final ForgeConfigSpec.DoubleValue RD_PICKUP_COEFFICIENT;
     /** 生成装备附魔等级的随机上限 N（等级 = (int)(f × rand(N))，f = CRD/2 ∈ [0,1]，最大 N-1）。 */
@@ -197,6 +199,10 @@ public final class DifficultyOverhaulConfig {
                         "Weights are normalised, so the maximum RD stays 8 regardless of their sum.")
                 .defineList("weights", List.of(0.5D, 1.0D, 0.5D),
                         element -> element instanceof Double d && d >= 0.0D && d <= 10.0D);
+        RD_LOCAL_FAMILIARITY_EXPONENT = builder.comment("Exponent applied to chunk familiarity (chunk inhabited time /",
+                        "time_scale_days). RD is multiplied by familiarity^exponent: at 0 special events never",
+                        "fade out; at 1 (default) untouched chunks have zero special events, as in vanilla.")
+                .defineInRange("local_familiarity_exponent", 1.0D, 0.0D, 4.0D);
         RD_PICKUP_COEFFICIENT = builder.comment("Chance for mobs to spawn able to pick up equipment, as a multiple",
                         "of CRD. Default: 0.5 (100% at CRD 2).")
                 .defineInRange("pickup_chance_coefficient", 0.5D, 0.0D, 4.0D);
@@ -527,6 +533,11 @@ public final class DifficultyOverhaulConfig {
      * 而配置项统一以 CRD（RD/4，范围 0~2）为单位。因此所有“×CRD”的系数在注入回
      * 原版代码时都要乘 2，才能保持“概率 = 系数 × CRD”的语义。
      */
+
+    /** 局部门指数（Math.pow(0,0) = 1，因此 0 会完整关闭局部性）。 */
+    public static float rdLocalFamiliarityExponent() {
+        return RD_LOCAL_FAMILIARITY_EXPONENT.get().floatValue();
+    }
 
     /** 拾取装备概率系数，已换算到原版代码的 f=CRD/2 坐标。 */
     public static float rdPickupChance() {
