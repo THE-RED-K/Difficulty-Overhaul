@@ -5,12 +5,19 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "DifficultyInstanceMixin",
-    "DifficultyInstanceFloorMixin",
     "DifficultyCommandMixin",
     "MobMixin",
     "NearestAttackableTargetGoalMixin",
     "PlayerHurtMixin",
-    "ZombieMixin"
+    "ZombieMixin",
+    "ZombiePickupMixin",
+    "AbstractSkeletonPickupMixin",
+    "MobEquipmentChanceMixin",
+    "MobSpawnEnchantLevelMixin",
+    "ZombieSpawnBonusMixin",
+    "SlimeSizeMixin",
+    "SpiderJockeyMixin",
+    "HuskHungerMixin"
   ],
   "client": [
     "OptionsScreenMixin",
