@@ -40,7 +40,7 @@ public final class DifficultyOverhaulConfig {
     private static final Map<DifficultyLevel, ForgeConfigSpec.ConfigValue<Double>> HEALTH_MULTS = new EnumMap<>(DifficultyLevel.class);
     private static final Map<DifficultyLevel, ForgeConfigSpec.ConfigValue<Double>> ARMOR_MULTS = new EnumMap<>(DifficultyLevel.class);
     private static final Map<DifficultyLevel, ForgeConfigSpec.ConfigValue<Double>> FOLLOW_RANGES = new EnumMap<>(DifficultyLevel.class);
-    private static final Map<DifficultyLevel, ForgeConfigSpec.ConfigValue<Double>> SPECIAL_MULTIPLIER_FLOORS = new EnumMap<>(DifficultyLevel.class);
+    private static final Map<DifficultyLevel, ForgeConfigSpec.ConfigValue<Double>> RD_CAPS = new EnumMap<>(DifficultyLevel.class);
 
     /** 三个大开关：开启后所有模式统一使用下方全局倍率 */
     public static final ForgeConfigSpec.BooleanValue GLOBAL_DAMAGE_ENABLED;
@@ -50,6 +50,29 @@ public final class DifficultyOverhaulConfig {
     public static final ForgeConfigSpec.DoubleValue GLOBAL_DAMAGE_MULT;
     public static final ForgeConfigSpec.DoubleValue GLOBAL_HEALTH_MULT;
     public static final ForgeConfigSpec.DoubleValue GLOBAL_ARMOR_MULT;
+
+    /** 区域难度：两条时钟（世界年龄 / 区块驻留）的统一封顶，单位游戏日。 */
+    public static final ForgeConfigSpec.DoubleValue RD_TIME_SCALE_DAYS;
+    /** 区域难度权重：[世界年龄, 区块驻留, 月相]，按总和归一化。 */
+    public static final ForgeConfigSpec.ConfigValue<List<? extends Double>> RD_WEIGHTS;
+    /** 拾取装备概率系数（乘以 CRD）。 */
+    public static final ForgeConfigSpec.DoubleValue RD_PICKUP_COEFFICIENT;
+    /** 生成装备附魔等级的随机上限 N（等级 = (int)(f × rand(N))，f = CRD/2 ∈ [0,1]，最大 N-1）。 */
+    public static final ForgeConfigSpec.IntValue RD_ENCHANT_LEVEL_ROLL;
+    /** 尸壳饥饿：每个整数 RD 对应的秒数。 */
+    public static final ForgeConfigSpec.DoubleValue RD_HUSK_HUNGER_SECONDS;
+    /** 生成时穿装备的概率系数（×CRD）。 */
+    public static final ForgeConfigSpec.DoubleValue RD_EQUIPMENT_CHANCE;
+    /** 生成时武器被附魔的概率系数（×CRD）。 */
+    public static final ForgeConfigSpec.DoubleValue RD_WEAPON_ENCHANT_CHANCE;
+    /** 生成时护甲被附魔的概率系数（×CRD）。 */
+    public static final ForgeConfigSpec.DoubleValue RD_ARMOR_ENCHANT_CHANCE;
+    /** 史莱姆额外变大一级的概率系数（×CRD）。 */
+    public static final ForgeConfigSpec.DoubleValue RD_SLIME_SIZE_CHANCE;
+    /** 蜘蛛生成时带特殊效果（蜘蛛骑士）的概率系数（×CRD）。 */
+    public static final ForgeConfigSpec.DoubleValue RD_SPIDER_JOCKEY_CHANCE;
+    /** 僵尸生成强化（领导者概率与随机索敌加成）的整体倍率。 */
+    public static final ForgeConfigSpec.DoubleValue RD_ZOMBIE_SPAWN_BONUS_SCALE;
 
     /**
      * 僵尸鸡骑士（小僵尸骑乘鸡）的生成概率（0.0~1.0，默认 0.05 即原版 5%）。
@@ -152,13 +175,58 @@ public final class DifficultyOverhaulConfig {
             HEALTH_MULTS.put(level, builder.defineInRange("health_multiplier", level.getDefaultHealthMult(), 0.0D, 100.0D));
             ARMOR_MULTS.put(level, builder.defineInRange("armor_multiplier", level.getDefaultArmorMult(), 0.0D, 100.0D));
             FOLLOW_RANGES.put(level, builder.defineInRange("follow_range", level.getDefaultFollowRange(), 0.0D, 256.0D));
-            SPECIAL_MULTIPLIER_FLOORS.put(level, builder.comment("Special event multiplier floor (0.0 ~ 1.0).",
-                            "Every probability scaled by vanilla getSpecialMultiplier() (e.g. zombie",
-                            "picking up loot 0.55*f, door breaking f*0.1) never drops below this floor;",
-                            "GOD with 1.0 means those probabilities are always maxed out.")
-                    .defineInRange("special_multiplier_floor", level.getDefaultSpecialMultiplierFloor(), 0.0D, 1.0D));
+            RD_CAPS.put(level, builder.comment("Regional difficulty cap for this mode (0.0 ~ 8.0).",
+                            "RD starts at 0 and rises towards this cap as the world ages and the chunk is",
+                            "inhabited; CRD = RD / 4, so the cap is also the special-event ceiling",
+                            "(8.0 => CRD 2.0). Peaceful and casual default to 0 (no special events).")
+                    .defineInRange("rd_cap", defaultRdCap(level), 0.0D, 8.0D));
             builder.pop();
         }
+        builder.pop();
+
+        builder.comment("Regional difficulty (RD) and clamped regional difficulty (CRD).",
+                        "RD = 8 * (wTime*T + wChunk*C + wMoon*M) / (wTime+wChunk+wMoon) * (rd_cap/8),",
+                        "where T and C are the world-age and chunk-residence clocks (both capped at",
+                        "time_scale_days game days) and M = min(moon phase, T). CRD = RD / 4 is NOT",
+                        "clamped, so special-event probabilities can reach 100% at high RD.")
+                .push("rd");
+        RD_TIME_SCALE_DAYS = builder.comment("Game days needed for BOTH clocks (world age and chunk residence)",
+                        "to reach full. 150 game days = 50 hours of play. Default: 150.0.")
+                .defineInRange("time_scale_days", 150.0D, 1.0D, 100000.0D);
+        RD_WEIGHTS = builder.comment("Weights of [world age, chunk residence, moon phase]. Default: [0.5, 1.0, 0.5].",
+                        "Weights are normalised, so the maximum RD stays 8 regardless of their sum.")
+                .defineList("weights", List.of(0.5D, 1.0D, 0.5D),
+                        element -> element instanceof Double d && d >= 0.0D && d <= 10.0D);
+        RD_PICKUP_COEFFICIENT = builder.comment("Chance for mobs to spawn able to pick up equipment, as a multiple",
+                        "of CRD. Default: 0.5 (100% at CRD 2).")
+                .defineInRange("pickup_chance_coefficient", 0.5D, 0.0D, 4.0D);
+        RD_ENCHANT_LEVEL_ROLL = builder.comment("Mob spawn equipment enchant level is (int)(f * rand(N)),",
+                        "where f is the exposed special multiplier (0..1), so the maximum is N-1.",
+                        "Vanilla used (int)(5 + f * rand(18)): max 22. Default 51 gives max 50",
+                        "(about twice vanilla, without the flat +5 floor).")
+                .defineInRange("enchant_level_roll", 51, 1, 255);
+        RD_HUSK_HUNGER_SECONDS = builder.comment("Husk hunger duration per whole RD point, in seconds.",
+                        "Default: 8.0 (vanilla used 7).")
+                .defineInRange("husk_hunger_seconds_per_rd", 8.0D, 0.0D, 120.0D);
+        RD_EQUIPMENT_CHANCE = builder.comment("Chance for spawned mobs to wear equipment, as a multiple of CRD.",
+                        "Default: 0.15 (vanilla).")
+                .defineInRange("equipment_chance_coefficient", 0.15D, 0.0D, 4.0D);
+        RD_WEAPON_ENCHANT_CHANCE = builder.comment("Chance for a spawned weapon to be enchanted, as a multiple of CRD.",
+                        "Default: 0.25 (vanilla).")
+                .defineInRange("weapon_enchant_chance_coefficient", 0.25D, 0.0D, 4.0D);
+        RD_ARMOR_ENCHANT_CHANCE = builder.comment("Chance for spawned armor to be enchanted, as a multiple of CRD.",
+                        "Default: 0.5 (vanilla).")
+                .defineInRange("armor_enchant_chance_coefficient", 0.5D, 0.0D, 4.0D);
+        RD_SLIME_SIZE_CHANCE = builder.comment("Chance for a slime to spawn one size larger, as a multiple of CRD.",
+                        "Default: 0.5 (vanilla).")
+                .defineInRange("slime_size_chance_coefficient", 0.5D, 0.0D, 4.0D);
+        RD_SPIDER_JOCKEY_CHANCE = builder.comment("Chance for a spider to spawn with a random effect, as a multiple of CRD.",
+                        "Default: 0.1 (vanilla).")
+                .defineInRange("spider_jockey_chance_coefficient", 0.1D, 0.0D, 4.0D);
+        RD_ZOMBIE_SPAWN_BONUS_SCALE = builder.comment("Overall scale for zombie spawn bonuses that scale with CRD:",
+                        "the leader chance (vanilla 0.05 x CRD) and the random follow-range bonus",
+                        "(vanilla random x 1.5 x CRD). Default: 1.0 (vanilla).")
+                .defineInRange("zombie_spawn_bonus_scale", 1.0D, 0.0D, 4.0D);
         builder.pop();
 
         builder.comment("Global multiplier overrides: when enabled, the global value below is used for",
@@ -346,10 +414,10 @@ public final class DifficultyOverhaulConfig {
      * @param health       血量倍率
      * @param armor        护甲倍率
      * @param followRange  怪物基础索敌距离（格）
-     * @param specialFloor 特殊事件倍率下限
+     * @param rdCap        该模式的区域难度上限（0~8）
      */
     public record ModeTuning(double damage, double health, double armor,
-                             double followRange, double specialFloor) {
+                             double followRange, double rdCap) {
     }
 
     /** 已解析的每档数值；null 表示需要重建（配置加载后、热重载后）。 */
@@ -390,7 +458,7 @@ public final class DifficultyOverhaulConfig {
                     useGlobalHealth ? globalHealth : HEALTH_MULTS.get(level).get(),
                     useGlobalArmor ? globalArmor : ARMOR_MULTS.get(level).get(),
                     FOLLOW_RANGES.get(level).get(),
-                    SPECIAL_MULTIPLIER_FLOORS.get(level).get()));
+                    RD_CAPS.get(level).get()));
         }
         return map;
     }
@@ -421,17 +489,97 @@ public final class DifficultyOverhaulConfig {
         return tuning(level).followRange();
     }
 
+    /** 某模式生效的区域难度上限（0~8）。 */
+    public static double rdCap(DifficultyLevel level) {
+        return tuning(level).rdCap();
+    }
+
+    /** 当前模式的区域难度上限系数（0~1）：RD 计算时乘以它。 */
+    public static float rdCapFactor() {
+        double cap = Math.max(0.0D, Math.min(8.0D, rdCap(getMode())));
+        return (float) (cap / 8.0D);
+    }
+
+    /** 两条时钟的统一封顶（tick）：time_scale_days × 24000。 */
+    public static float rdTimeScaleTicks() {
+        return (float) (RD_TIME_SCALE_DAYS.get() * 24000.0D);
+    }
+
     /**
-     * 某模式生效的“特殊事件倍率下限”。
-     * <p>
-     * 原版 {@code DifficultyInstance#getSpecialMultiplier()} 由有效难度换算：
-     * eff 在 [2.0, 4.0] 内线性插值，超出两端分别封底 0.0 / 封顶 1.0。
-     * 本模组在 {@code DifficultyInstanceMixin} 中将其结果与该下限取 max，
-     * 从而保证即使区块没被长期驻留，各类“特殊事件”概率也不会低于该值
-     * （GOD 默认 1.0 即概率恒满；CASUAL/PEACEFUL 默认 0.0 即无保底）。
+     * 区域难度权重：[世界年龄, 区块驻留, 月相]。
+     * 缺失或非正数时回退默认值，并保证总和为正（调用方按总和归一化）。
      */
-    public static double specialMultiplierFloor(DifficultyLevel level) {
-        return tuning(level).specialFloor();
+    public static double[] rdWeights() {
+        double[] fallback = {0.5D, 1.0D, 0.5D};
+        List<? extends Double> raw = RD_WEIGHTS.get();
+        double[] weights = fallback.clone();
+        for (int i = 0; i < 3 && i < raw.size(); i++) {
+            Double value = raw.get(i);
+            if (value != null && value > 0.0D) {
+                weights[i] = value;
+            }
+        }
+        return weights[0] + weights[1] + weights[2] > 0.0D ? weights : fallback;
+    }
+
+    /*
+     * 注意：对外 getSpecialMultiplier() 返回的是 CRD 的一半（RD/8，范围 0~1），
+     * 而配置项统一以 CRD（RD/4，范围 0~2）为单位。因此所有“×CRD”的系数在注入回
+     * 原版代码时都要乘 2，才能保持“概率 = 系数 × CRD”的语义。
+     */
+
+    /** 拾取装备概率系数，已换算到原版代码的 f=CRD/2 坐标。 */
+    public static float rdPickupChance() {
+        return doubled(RD_PICKUP_COEFFICIENT);
+    }
+
+    /** 生成装备附魔等级的随机上限 N（f 口径，不再乘 2）。 */
+    public static int rdEnchantLevelRoll() {
+        return RD_ENCHANT_LEVEL_ROLL.get();
+    }
+
+    /** 穿装备概率系数，已换算到 f=CRD/2 坐标。 */
+    public static float rdEquipmentChance() {
+        return doubled(RD_EQUIPMENT_CHANCE);
+    }
+
+    /** 武器附魔概率系数，已换算到 f=CRD/2 坐标。 */
+    public static float rdWeaponEnchantChance() {
+        return doubled(RD_WEAPON_ENCHANT_CHANCE);
+    }
+
+    /** 护甲附魔概率系数，已换算到 f=CRD/2 坐标。 */
+    public static float rdArmorEnchantChance() {
+        return doubled(RD_ARMOR_ENCHANT_CHANCE);
+    }
+
+    /** 史莱姆额外变大一级的概率系数，已换算到 f=CRD/2 坐标。 */
+    public static float rdSlimeSizeChance() {
+        return doubled(RD_SLIME_SIZE_CHANCE);
+    }
+
+    /** 蜘蛛带随机效果的概率系数，已换算到 f=CRD/2 坐标。 */
+    public static float rdSpiderJockeyChance() {
+        return doubled(RD_SPIDER_JOCKEY_CHANCE);
+    }
+
+    /** 僵尸生成强化整体倍率（领导者概率与随机索敌加成共用）。 */
+    public static double rdZombieSpawnBonusScale() {
+        return RD_ZOMBIE_SPAWN_BONUS_SCALE.get();
+    }
+
+    private static float doubled(ForgeConfigSpec.DoubleValue value) {
+        return (float) (value.get() * 2.0D);
+    }
+
+    /** 尸壳饥饿时长（tick）：每个整数 RD 对应 seconds×20。 */
+    public static int rdHuskHungerTicks() {
+        return (int) Math.round(RD_HUSK_HUNGER_SECONDS.get() * 20.0D);
+    }
+
+    /** 档位默认的区域难度上限：和平/休闲 0，简单 1 …… 神明 8。 */
+    private static double defaultRdCap(DifficultyLevel level) {
+        return Math.max(0, level.ordinal() - 1);
     }
 
     /** 僵尸鸡骑士生成概率（0.0~1.0，全局统一）。 */

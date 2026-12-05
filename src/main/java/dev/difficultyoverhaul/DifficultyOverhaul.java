@@ -18,7 +18,7 @@ public class DifficultyOverhaul {
 
     // ModLoadingContext.get() 是 1.20.1 Forge 的标准配置注册方式；
     // 该 API 自 1.21.1 起才弃用（届时改用 ModContainer#registerConfig），故 IDE 提示在此版本可安全忽略
-    @SuppressWarnings({"deprecation", "removal"})
+    @SuppressWarnings({"removal"})
     public DifficultyOverhaul() {
         // 通用（服务器权威）配置：所有倍率与当前模式均可配置。
         // 采用 COMMON 而非 SERVER：使其固定生成在 .minecraft/config（-common.toml），

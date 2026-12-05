@@ -8,19 +8,29 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.DifficultyInstance;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 /**
- * 将难度实例的基础难度强制为“困难”（和平模式除外）。
- * <p>
- * 这使游戏内所有按难度分支的逻辑（特殊技能、装备掉落、刷怪等，含其他模组的困难内容）
- * 一律按困难模式判定。有效难度、特殊倍率等字段均由基础难度派生，因此一处修改全局生效。
- * <p>
- * 本类含接管型 {@code @Overwrite}（{@code calculateDifficulty}），按 {@link MixinPriorities}
- * 惯例取最低优先级 {@code TAKE_OVER_FINAL}：接管体最先写入，其它模组的注入仍可叠加其上。
- * 特殊倍率 / 有效难度的下限保底另见 {@link DifficultyInstanceFloorMixin}——它必须在其它模组
- * 的 RETURN 改写之后才执行，因此不能留在本类（本类所有注入都取最低优先级）。
+ * 区域难度（RD）与限幅区域难度（CRD）的全量接管。
+ *
+ * <p><b>公式（暂不开放配置，常量先写死）：</b>
+ * <pre>
+ * T = clamp(世界年龄 / 150 游戏日, 0, 1)
+ * C = clamp(区块驻留 / 150 游戏日, 0, 1)
+ * M = min(月相, T)
+ * x = 0.5T + 1.0C + 0.5M          ∈ [0, 2]
+ * RD_raw = 4x                      ∈ [0, 8]
+ * RD = RD_raw × (档位序号 / 8)     档位序号：和平/休闲=0 … 神明=8
+ * CRD = RD / 4                     ∈ [0, 2]，不做钳位
+ * </pre>
+ *
+ * <p>基础难度只保留“和平 → 0”与“非和平一律按困难报告”（给其它模组看），
+ * 不再参与 RD 计算，因此世界难度被改写也不会让 RD 跳变。
+ *
+ * <p>{@code getSpecialMultiplier()} 不再使用原版的分段钳位，直接线性外推为 RD/4；
+ * 这也是 0.5×CRD 的拾取率能在 RD=8 时恰好 100% 的前提。
  */
 @Mixin(value = DifficultyInstance.class, priority = MixinPriorities.TAKE_OVER_FINAL)
 public abstract class DifficultyInstanceMixin {
@@ -34,32 +44,67 @@ public abstract class DifficultyInstanceMixin {
     }
 
     /**
-     * 接管原版难度计算，去掉两处与本模组语义冲突的枝杈：
-     * <ul>
-     *   <li>区块驻留项在困难难度乘 1.0、其余难度乘 0.75——本模组所有非和平模式
-     *       一律按困难判定，保留该分支会让有效难度无谓地随世界难度档位分层；</li>
-     *   <li>简单难度把区块驻留项再乘 0.5，属于原版对“简单”的额外削弱。</li>
-     * </ul>
-     * 接管后改为纯线性累积（基础 0.75 + 世界时间项 + 区块驻留项 + 月相项），
-     * 有效难度只随驻留时间与月相自然增长，与世界难度档位无关。
+     * 接管原版难度计算：两条时钟统一为 150 游戏日、从 0 起算、两条款同起同落。
      *
      * @author THEREDK
-     * @reason 使用 @Overwrite 彻底接管该方法
+     * @reason 语义完全替换：原版公式把世界难度乘进结果，且两条时钟封顶时长不同
      */
     @Overwrite
     private float calculateDifficulty(Difficulty difficulty, long levelTime, long chunkInhabitedTime, float moonPhaseFactor) {
         if (difficulty == Difficulty.PEACEFUL) {
             return 0.0F;
-        } else {
-            float f = 0.75F;
-            float f1 = Mth.clamp(((float)levelTime + -72000.0F) / 1440000.0F, 0.0F, 1.0F) * 0.25F;
-            f += f1;
-            float f2 = 0.0F;
-            f2 += Mth.clamp((float)chunkInhabitedTime / 3600000.0F, 0.0F, 1.0F) * 0.75F;
-            f2 += Mth.clamp(moonPhaseFactor * 0.25F, 0.0F, f1);
-            f += f2;
-            return (float)difficulty.getId() * f;
         }
+        float capFactor = DifficultyOverhaulConfig.rdCapFactor();
+        if (capFactor <= 0.0F) {
+            return 0.0F;
+        }
+        float scale = DifficultyOverhaulConfig.rdTimeScaleTicks();
+        float t = Mth.clamp((float) levelTime / scale, 0.0F, 1.0F);
+        float c = Mth.clamp((float) chunkInhabitedTime / scale, 0.0F, 1.0F);
+        float m = Math.min(moonPhaseFactor, t);
+        double[] weights = DifficultyOverhaulConfig.rdWeights();
+        double sum = weights[0] + weights[1] + weights[2];
+        float x = (float) ((weights[0] * t + weights[1] * c + weights[2] * m) / sum);
+        return 8.0F * x * capFactor;
+    }
+
+    /**
+     * 对外暴露的限幅区域难度：{@code f = CRD / 2 = RD / 8}，范围 0~1。
+     * <p>
+     * 这是与第三方模组兼容的“归一化重标定”：原版与本模组都通过这个方法取值，
+     * 无法按调用者分流，因此把公开值压回 0~1（第三方无感），由本模组把
+     * 各消费点的系数乘 2 来维持“概率 = 系数 × CRD”的内部语义。
+     * 与直接钳位不同，f 在 RD 上限处才饱和，曲线不会被截断。
+     *
+     * @author THEREDK
+     * @reason 取消原版分段钳位并重标定为 0~1，供第三方与配置统一使用
+     */
+    @Overwrite
+    public float getSpecialMultiplier() {
+        return ((DifficultyInstance) (Object) this).getEffectiveDifficulty() / 8.0F;
+    }
+
+    /**
+     * 原版 1.20.1 没有任何调用点，恒为 true 只影响第三方查询。
+     *
+     * @author THEREDK
+     * @reason 本模组不使用“是否困难”作为门限
+     */
+    @Overwrite
+    public boolean isHard() {
+        return true;
+    }
+
+    /**
+     * 幻术师致盲的条件是 {@code isHarderThan(1.0F)}，这里保证它恒成立；
+     * 幻影生成用的是 {@code isHarderThan(rand × 3)}，仍按 RD 判定，避免夜景直接失去门槛。
+     *
+     * @author THEREDK
+     * @reason 把“1.0 以下恒真”作为统一规则，兼容两处调用者
+     */
+    @Overwrite
+    public boolean isHarderThan(float value) {
+        return value <= 1.0F || ((DifficultyInstance) (Object) this).getEffectiveDifficulty() > value;
     }
 
 }

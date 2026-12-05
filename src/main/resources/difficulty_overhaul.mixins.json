@@ -6,12 +6,20 @@
   "refmap": "difficulty_overhaul.refmap.json",
   "mixins": [
     "DifficultyInstanceMixin",
-    "DifficultyInstanceFloorMixin",
     "DifficultyCommandMixin",
     "MobMixin",
     "NearestAttackableTargetGoalMixin",
     "PlayerHurtMixin",
-    "ZombieMixin"
+    "ZombieMixin",
+    "ZombiePickupMixin",
+    "AbstractSkeletonPickupMixin",
+    "MobEnchantLevelMixin",
+    "MobEquipmentChanceMixin",
+    "ZombieSpawnBonusMixin",
+    "SlimeSizeMixin",
+    "SpiderJockeyMixin",
+    "HuskHungerMixin",
+    "SkeletonTrapEnchantMixin"
   ],
   "client": [
     "OptionsScreenMixin",

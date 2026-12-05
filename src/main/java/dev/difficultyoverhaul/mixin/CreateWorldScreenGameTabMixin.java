@@ -13,6 +13,7 @@ import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -88,6 +89,7 @@ public abstract class CreateWorldScreenGameTabMixin {
     }
 
     /** 困难及以上模式（极限模式下供选择的循环值）。 */
+    @Unique
     private static final DifficultyLevel[] HARD_AND_ABOVE = Arrays.stream(DifficultyLevel.buttonOrder())
             .filter(level -> level.ordinal() >= DifficultyLevel.HARD.ordinal())
             .toArray(DifficultyLevel[]::new);
@@ -97,6 +99,7 @@ public abstract class CreateWorldScreenGameTabMixin {
      * 若初始值低于困难则回退到困难并同步客户端记忆与世界难度。
      * 重建时会先移除布局中的旧按钮（holder[0] 非空时），再放回原位。
      */
+    @Unique
     private static CycleButton<DifficultyLevel> difficultyOverhaul$buildModeButton(
             WorldCreationUiState uiState, DifficultyLevel initialMode, boolean hardcore,
             int row, int column, GridLayout layout, CycleButton<DifficultyLevel>[] holder) {

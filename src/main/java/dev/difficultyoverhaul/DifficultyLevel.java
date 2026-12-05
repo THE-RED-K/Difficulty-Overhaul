@@ -14,6 +14,7 @@ import net.minecraft.network.chat.Component;
  * 实际生效值以 {@code difficulty_overhaul-common.toml} 中
  * mode_multipliers.&lt;模式&gt;.follow_range 配置项为准，玩家改大即生效。
  */
+@SuppressWarnings("unused")
 public enum DifficultyLevel {
     PEACEFUL("peaceful", 1.0D, 1.0D, 1.0D, 16.0D, 0.0D),
     CASUAL("casual", 0.5D, 1.0D, 1.0D, 16.0D, 0.0D),
