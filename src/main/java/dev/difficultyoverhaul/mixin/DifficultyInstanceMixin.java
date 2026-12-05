@@ -8,22 +8,21 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.DifficultyInstance;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
 /**
  * 区域难度（RD）与限幅区域难度（CRD）的全量接管。
  *
- * <p><b>公式（暂不开放配置，常量先写死）：</b>
+ * <p><b>公式：</b>
  * <pre>
- * T = clamp(世界年龄 / 150 游戏日, 0, 1)
- * C = clamp(区块驻留 / 150 游戏日, 0, 1)
+ * T = clamp(世界年龄 / D, 0, 1)
+ * C = clamp(区块驻留 / D, 0, 1)     D = time_scale_days（默认 150 游戏日）
  * M = min(月相, T)
- * x = 0.5T + 1.0C + 0.5M          ∈ [0, 2]
- * RD_raw = 4x                      ∈ [0, 8]
- * RD = RD_raw × (档位序号 / 8)     档位序号：和平/休闲=0 … 神明=8
+ * x = (wT×T + wC×C + wM×M) / (wT+wC+wM)   ∈ [0, 1]（权重可配置）
+ * RD = 8 × x × (rd_cap / 8) × C^e        e = local_familiarity_exponent（默认 1）
  * CRD = RD / 4                     ∈ [0, 2]，不做钳位
+ * 对外 getSpecialMultiplier() = CRD / 2  ∈ [0, 1]
  * </pre>
  *
  * <p>基础难度只保留“和平 → 0”与“非和平一律按困难报告”（给其它模组看），
@@ -65,7 +64,10 @@ public abstract class DifficultyInstanceMixin {
         double[] weights = DifficultyOverhaulConfig.rdWeights();
         double sum = weights[0] + weights[1] + weights[2];
         float x = (float) ((weights[0] * t + weights[1] * c + weights[2] * m) / sum);
-        return 8.0F * x * capFactor;
+        // 局部门：未驻留的区块 C=0 → RD=0 → 所有特殊事件静默归零（原版语义）。
+        // 指数 0 时 Math.pow(0,0)=1，等于完整关闭局部性。
+        float gate = (float) Math.pow(c, DifficultyOverhaulConfig.rdLocalFamiliarityExponent());
+        return 8.0F * x * capFactor * gate;
     }
 
     /**
@@ -96,15 +98,16 @@ public abstract class DifficultyInstanceMixin {
     }
 
     /**
-     * 幻术师致盲的条件是 {@code isHarderThan(1.0F)}，这里保证它恒成立；
-     * 幻影生成用的是 {@code isHarderThan(rand × 3)}，仍按 RD 判定，避免夜景直接失去门槛。
+     * 恢复原版比较语义：幻术师（阈值 1.0）与幻影（阈值 rand×3）都必须由 RD 决定。
+     * <p>
+     * 若让“≤1 恒真”，局部门关闭（C=0）时幻术师仍会致盲，破坏“特殊事件静默归零”的完整语义。
      *
      * @author THEREDK
-     * @reason 把“1.0 以下恒真”作为统一规则，兼容两处调用者
+     * @reason 局部门引入后，所有阈值型事件都必须跟随 RD
      */
     @Overwrite
     public boolean isHarderThan(float value) {
-        return value <= 1.0F || ((DifficultyInstance) (Object) this).getEffectiveDifficulty() > value;
+        return ((DifficultyInstance) (Object) this).getEffectiveDifficulty() > value;
     }
 
 }
