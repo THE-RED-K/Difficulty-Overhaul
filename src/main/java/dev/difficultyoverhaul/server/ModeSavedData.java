@@ -5,6 +5,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
+import org.jetbrains.annotations.NotNull;
 
 /**
  * 存档级的当前模式（{@code world/data/difficulty_overhaul.dat}）。
@@ -65,7 +66,7 @@ public final class ModeSavedData extends SavedData {
     }
 
     @Override
-    public CompoundTag save(CompoundTag tag) {
+    public @NotNull CompoundTag save(@NotNull CompoundTag tag) {
         if (mode != null) {
             tag.putString(MODE_KEY, mode.getKey());
         }
