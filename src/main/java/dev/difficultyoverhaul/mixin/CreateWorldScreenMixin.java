@@ -1,5 +1,6 @@
 package dev.difficultyoverhaul.mixin;
 
+import dev.difficultyoverhaul.DifficultyLevel;
 import dev.difficultyoverhaul.config.DifficultyOverhaulConfig;
 import dev.difficultyoverhaul.server.DifficultyOverhaulServer;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
@@ -28,6 +29,13 @@ public abstract class CreateWorldScreenMixin {
     private void difficultyOverhaul$markPendingNewWorldMode(CallbackInfo ci) {
         // 此时难度按钮回调已把所选模式写入客户端配置，直接取其当前值。
         // 未手动选择时即为当前生效模式（setMode 会同步 CLIENT_MODE），两者一致。
+        // 兜底：极限世界只能以困难及以上创建。即使界面过滤被其它模组顶掉，
+        // 这里也保证不会把低档带进存档。
+        CreateWorldScreen self = (CreateWorldScreen) (Object) this;
+        if (self.getUiState().isHardcore()
+                && DifficultyOverhaulConfig.getClientMode().ordinal() < DifficultyLevel.HARD.ordinal()) {
+            DifficultyOverhaulConfig.setClientMode(DifficultyLevel.HARD);
+        }
         DifficultyOverhaulServer.setPendingNewWorldMode(DifficultyOverhaulConfig.getClientMode());
     }
 

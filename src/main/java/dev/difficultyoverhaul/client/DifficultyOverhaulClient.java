@@ -9,6 +9,8 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 
+import java.util.Arrays;
+
 /**
  * 客户端侧逻辑：构建用于替换原版难度按钮的循环按钮。
  * <p>
@@ -28,8 +30,19 @@ public final class DifficultyOverhaulClient {
     public static CycleButton<DifficultyLevel> createDifficultyButton(int x, int y, Minecraft minecraft) {
         DifficultyLevel current = DifficultyOverhaulConfig.getMode();
         boolean locked = DifficultyOverhaulConfig.autoProgressionLockDifficulty();
+        // 极限模式只提供困难及以上（与服务端 clampForHardcore 一致）
+        boolean hardcore = minecraft.level != null && minecraft.level.getLevelData().isHardcore();
+        DifficultyLevel[] values = hardcore
+                ? Arrays.stream(DifficultyLevel.buttonOrder())
+                        .filter(level -> level.ordinal() >= DifficultyLevel.HARD.ordinal())
+                        .toArray(DifficultyLevel[]::new)
+                : DifficultyLevel.buttonOrder();
+        if (hardcore && current.ordinal() < DifficultyLevel.HARD.ordinal()) {
+            current = DifficultyLevel.HARD;
+            DifficultyOverhaulConfig.setClientMode(current);
+        }
         CycleButton<DifficultyLevel> button = CycleButton.builder(DifficultyLevel::getDisplayName)
-                .withValues(DifficultyLevel.buttonOrder())
+                .withValues(values)
                 .withInitialValue(current)
                 .create(x, y, 150, 20, Component.translatable("options.difficulty"),
                         (clicked, mode) -> {

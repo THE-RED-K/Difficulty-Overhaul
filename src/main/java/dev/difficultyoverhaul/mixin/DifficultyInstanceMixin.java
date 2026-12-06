@@ -66,7 +66,11 @@ public abstract class DifficultyInstanceMixin {
         float x = (float) ((weights[0] * t + weights[1] * c + weights[2] * m) / sum);
         // 局部门：未驻留的区块 C=0 → RD=0 → 所有特殊事件静默归零（原版语义）。
         // 指数 0 时 Math.pow(0,0)=1，等于完整关闭局部性。
-        float gate = (float) Math.pow(c, DifficultyOverhaulConfig.rdLocalFamiliarityExponent());
+        // 常见取值走快路径，避免每次查询都调用 Math.pow（生成/受伤路径上的热方法）。
+        float exponent = DifficultyOverhaulConfig.rdLocalFamiliarityExponent();
+        float gate = exponent == 1.0F ? c
+                : exponent == 0.0F ? 1.0F
+                : (float) Math.pow(c, exponent);
         return 8.0F * x * capFactor * gate;
     }
 
