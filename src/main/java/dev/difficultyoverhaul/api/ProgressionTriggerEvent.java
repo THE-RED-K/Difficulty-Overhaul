@@ -22,6 +22,7 @@ import net.minecraftforge.eventbus.api.Event;
  *
  * @author THEREDK
  */
+@SuppressWarnings("unused")
 public class ProgressionTriggerEvent extends Event {
 
     private final LivingEntity killed;

@@ -22,6 +22,7 @@ import net.minecraftforge.eventbus.api.Event;
  *
  * @author THEREDK
  */
+@SuppressWarnings("unused")
 public abstract class DifficultyModeEvent extends Event {
 
     private final MinecraftServer server;

@@ -57,18 +57,23 @@ public abstract class MobMixin {
         }
         Mob self = (Mob) (Object) this;
 
-        // 血量：直接乘倍率并恢复满血
-        AttributeInstance health = self.getAttribute(Attributes.MAX_HEALTH);
-        if (health != null) {
-            double base = health.getBaseValue();
-            health.setBaseValue(base * DifficultyOverhaulConfig.healthMult(mode));
-            self.setHealth(self.getMaxHealth());
+        // 血量：直接乘倍率并恢复满血（倍率为 1 时跳过，休闲/普通档零开销）
+        double healthMult = DifficultyOverhaulConfig.healthMult(mode);
+        if (healthMult != 1.0D) {
+            AttributeInstance health = self.getAttribute(Attributes.MAX_HEALTH);
+            if (health != null) {
+                health.setBaseValue(health.getBaseValue() * healthMult);
+                self.setHealth(self.getMaxHealth());
+            }
         }
 
-        // 护甲：直接乘倍率
-        AttributeInstance armor = self.getAttribute(Attributes.ARMOR);
-        if (armor != null) {
-            armor.setBaseValue(armor.getBaseValue() * DifficultyOverhaulConfig.armorMult(mode));
+        // 护甲：直接乘倍率（倍率为 1 时跳过）
+        double armorMult = DifficultyOverhaulConfig.armorMult(mode);
+        if (armorMult != 1.0D) {
+            AttributeInstance armor = self.getAttribute(Attributes.ARMOR);
+            if (armor != null) {
+                armor.setBaseValue(armor.getBaseValue() * armorMult);
+            }
         }
 
         // 索敌视野（核心逻辑映射 Farsighted Mobs 1.1 的 EntityJoinLevelEvent 处理）：
@@ -80,10 +85,11 @@ public abstract class MobMixin {
         AttributeInstance followRange = self.getAttribute(Attributes.FOLLOW_RANGE);
         if (followRange != null && self instanceof Monster) {
             double target = DifficultyOverhaulConfig.followRange(mode);
+            // 只在确实抬高了基础值时刷新目标判定；默认 16 时不产生任何额外开销
             if (followRange.getValue() < target) {
                 followRange.setBaseValue(target);
+                FollowRangeHelper.refresh(this.targetSelector, followRange.getValue());
             }
-            FollowRangeHelper.refresh(this.targetSelector, followRange.getValue());
         }
     }
 }

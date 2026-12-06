@@ -160,6 +160,14 @@ public final class DifficultyOverhaulServer {
             }
         }
 
+        // 极限模式只允许困难及以上：旧存档或配置里的低档一律抬到困难
+        DifficultyLevel clamped = clampForHardcore(server, mode);
+        if (clamped != mode) {
+            mode = clamped;
+            data.setMode(mode);
+            source = source + " (hardcore clamp)";
+        }
+
         DifficultyOverhaulConfig.setRuntimeMode(mode);
         // 记录当前配置中的默认值，供热重载时判断“作者是否真的改了 mode”
         lastConfiguredMode = DifficultyOverhaulConfig.getConfiguredMode();
@@ -389,6 +397,8 @@ public final class DifficultyOverhaulServer {
      */
     private static boolean applyMode(MinecraftServer server, DifficultyLevel mode,
                                      DifficultyLevel previous, boolean cancelable) {
+        // 极限模式只允许困难及以上（命令、按钮、自动演进、热重载都会经过这里）
+        mode = clampForHardcore(server, mode);
         boolean changed = previous != mode;
         Difficulty oldVanilla = server.getWorldData().getDifficulty();
         Difficulty target = targetDifficulty(mode);
@@ -435,6 +445,13 @@ public final class DifficultyOverhaulServer {
      * 极限模式（Hardcore）下原版 {@code setDifficulty} 会把任何非困难值强制为困难，
      * 因此期望值同步取困难——否则守卫会每秒重复写同一个值。
      */
+    private static DifficultyLevel clampForHardcore(MinecraftServer server, DifficultyLevel mode) {
+        if (server.getWorldData().isHardcore() && mode.ordinal() < DifficultyLevel.HARD.ordinal()) {
+            return DifficultyLevel.HARD;
+        }
+        return mode;
+    }
+
     private static Difficulty expectedDifficulty(MinecraftServer server, DifficultyLevel mode) {
         if (server.getWorldData().isHardcore()) {
             return Difficulty.HARD;
@@ -592,8 +609,10 @@ public final class DifficultyOverhaulServer {
             throw ERROR_DIFFICULTY_LOCKED.create();
         }
         setMode(context.getSource().getServer(), mode);
+        // 极限模式会把低档抬到困难，提示以实际生效档位为准
+        DifficultyLevel applied = DifficultyOverhaulConfig.getMode();
         context.getSource().sendSuccess(
-                () -> Component.translatable("commands.difficulty.success", mode.getDisplayName()), true);
+                () -> Component.translatable("commands.difficulty.success", applied.getDisplayName()), true);
         // 世界难度被玩家锁定：模式已生效但难度不会被改写，明确告知避免误解
         if (context.getSource().getServer().getWorldData().isDifficultyLocked()) {
             context.getSource().sendSuccess(
