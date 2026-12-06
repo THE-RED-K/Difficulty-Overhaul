@@ -113,6 +113,16 @@ public abstract class CreateWorldScreenGameTabMixin {
                 .withInitialValue(init)
                 .create(0, 0, 210, 20, Component.translatable("options.difficulty"),
                         (btn, mode) -> {
+                            // 极限模式：低档一律拒绝并立即弹回困难。
+                            // 这是界面重建失败时的兜底——即使按钮的候选列表没被过滤，
+                            // 值也永远不会停在和平~进阶上。
+                            if (uiState.isHardcore() && mode.ordinal() < DifficultyLevel.HARD.ordinal()) {
+                                btn.setValue(DifficultyLevel.HARD);
+                                btn.setTooltip(Tooltip.create(DifficultyLevel.HARD.getInfo()));
+                                DifficultyOverhaulConfig.setClientMode(DifficultyLevel.HARD);
+                                uiState.setDifficulty(Difficulty.HARD);
+                                return;
+                            }
                             btn.setTooltip(Tooltip.create(mode.getInfo()));
                             // 记忆到客户端配置（集成服务器新建世界时作为初始模式）
                             DifficultyOverhaulConfig.setClientMode(mode);
