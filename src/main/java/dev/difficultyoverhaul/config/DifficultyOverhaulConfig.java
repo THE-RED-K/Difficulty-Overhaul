@@ -84,6 +84,16 @@ public final class DifficultyOverhaulConfig {
     public static final ForgeConfigSpec.DoubleValue ZOMBIE_CHICKEN_JOCKEY_CHANCE;
 
     /**
+     * 小僵尸生成概率（0.0~1.0，默认 0.05 即原版 5%），替代 Forge 的 {@code zombieBabyChance}。
+     * <p>
+     * 为什么不用 Forge 的服务端配置：{@code config/forge-server.toml} 不会在整合包首次启动前
+     * 生成，文件缺失时回落 0.05（等于没改）；且纯客户端连远程服务器时该配置完全不生效。
+     * 这里直接接管 {@code Zombie#getSpawnAsBabyOdds}，把语义放进本模组自己的 COMMON 配置，
+     * 两个分支行为一致。
+     */
+    public static final ForgeConfigSpec.DoubleValue ZOMBIE_BABY_CHANCE;
+
+    /**
      * 模式随进度自动演进总开关（默认关闭）。关闭后本小节以下所有配置项全部失效，
      * 即不会监听 Boss 击杀、不考虑 forge:bosses 标签与自定义生物列表，也不锁定难度。
      */
@@ -246,13 +256,27 @@ public final class DifficultyOverhaulConfig {
         GLOBAL_ARMOR_MULT = builder.comment("Global armor multiplier.").defineInRange("armor_multiplier", 1.0D, 0.0D, 100.0D);
         builder.pop();
 
+        // 与 1.21.1 分支保持同一个 toml 键路径（根级 baby_zombie_chance），
+        // 便于整合包在两个版本间复用同一份配置片段。
+        ZOMBIE_BABY_CHANCE = builder
+                .comment("Baby zombie spawn chance (0.0 ~ 1.0, vanilla default 0.05 = 5%).",
+                        "Each zombie rolls independently at spawn to decide whether it is a baby;",
+                        "set 0.0 to disable baby zombies entirely.",
+                        "This replaces Forge's server-side zombieBabyChance: config/forge-server.toml",
+                        "is not generated before a modpack's first launch (a missing file falls back",
+                        "to 0.05, i.e. no change), and a client-only setup never receives it at all.")
+                .defineInRange("baby_zombie_chance", 0.05D, 0.0D, 1.0D);
+
         builder.comment("Zombie chicken jockey spawn chance (all modes).",
                         "Vanilla Zombie#finalizeSpawn rolls 5% twice, independently: once for riding a",
                         "nearby chicken and once for spawning a new chicken (two nextFloat() < 0.05D",
                         "checks). Both rolls are replaced by this value. Set 0.0 to disable chicken",
-                        "jockeys entirely; baby zombies themselves are unaffected.")
+                        "jockeys entirely.",
+                        "Has no effect when baby_zombie_chance is 0.0 (jockeys require baby zombies).")
                 .push("zombie");
-        ZOMBIE_CHICKEN_JOCKEY_CHANCE = builder.comment("Chicken jockey chance (0.0 ~ 1.0), used for both the 'ride an existing chicken' and the 'spawn a new chicken' roll.")
+        ZOMBIE_CHICKEN_JOCKEY_CHANCE = builder
+                .comment("Chicken jockey chance (0.0 ~ 1.0), used for both the 'ride an existing",
+                        "chicken' and the 'spawn a new chicken' roll.")
                 .defineInRange("chicken_jockey_chance", 0.05D, 0.0D, 1.0D);
         builder.pop();
 
@@ -596,6 +620,11 @@ public final class DifficultyOverhaulConfig {
     /** 僵尸鸡骑士生成概率（0.0~1.0，全局统一）。 */
     public static double zombieChickenJockeyChance() {
         return ZOMBIE_CHICKEN_JOCKEY_CHANCE.get();
+    }
+
+    /** 小僵尸生成概率（0.0~1.0，默认 0.05 即原版 5%）。 */
+    public static double babyZombieChance() {
+        return ZOMBIE_BABY_CHANCE.get();
     }
 
     /** 世界难度守卫是否开启（其他来源改写世界难度后是否自动校正）。 */
