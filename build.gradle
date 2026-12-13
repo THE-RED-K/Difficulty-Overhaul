@@ -93,6 +93,16 @@ dependencies {
     implementation 'org.spongepowered:mixin:0.8.5'
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 
+    // MixinExtras 0.5.5 —— @ModifyExpressionValue / @WrapOperation 等"包裹式"注入器：
+    // 与其它模组的 @ModifyConstant / @Redirect 可以共存（原版 Mixin 里同一常量只允许一个 modifier 存活）。
+    // common 提供编译期注解/API；forge 是 Forge 平台的运行期实现，经 JarJar 随本 jar 内置 ⇒ 自包含，
+    // 不依赖整合包里其它模组是否恰好带了 MixinExtras。
+    // 注意：FG6 的 jarJar() 拒绝裸版本号，必须写 Maven 开区间 [0.5.5,)。
+    implementation 'io.github.llamalad7:mixinextras-common:0.5.5'
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.5.5'
+    jarJar.enable()
+    implementation jarJar('io.github.llamalad7:mixinextras-forge:[0.5.5,)')
+
     // 软依赖（compileOnly 仅编译期联动，运行时用 try/catch 保护，不打包、不强制）：
     // Lightman's Currency（钱包模组）—— 提供 keepWallet 游戏规则联动。
     // 通过 flatDir 本地仓库 + fg.deobf 声明命名依赖，IDE 与 dev 运行均可正确解析与反混淆。
@@ -124,7 +134,22 @@ tasks.named('processResources', ProcessResources).configure {
     }
 }
 
+// JarJar 产物占用主文件名（默认是 -all），瘦 jar 改名为 -thin：
+// 部署/发布只认一个文件名，避免把不含 MixinExtras 的瘦 jar 发出去（运行时 NoClassDefFoundError）。
+tasks.named('jarJar').configure {
+    archiveClassifier = ''
+
+    // jarJar 任务不会自动带上项目根目录的许可文件（它们不属于 processResources 产物），
+    // 而发布用的正是这个 jar —— 因此必须显式加入，与 thin jar 保持一致。
+    // LGPL-3.0 要求分发时附带许可证全文；第三方声明同样随 jar 分发。
+    from('LICENSE')
+    from('LICENSE-GPL-3.0.txt')
+    from('THIRD-PARTY-NOTICES.md')
+}
+
 tasks.named('jar', Jar).configure {
+    archiveClassifier = 'thin'
+
     // 防御性设置：若打包出现重复 entry（如 refmap），取一份即可
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 

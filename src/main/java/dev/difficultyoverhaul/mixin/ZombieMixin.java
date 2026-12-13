@@ -1,10 +1,10 @@
 package dev.difficultyoverhaul.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dev.difficultyoverhaul.config.DifficultyOverhaulConfig;
 import net.minecraft.world.entity.monster.Zombie;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.Constant;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.At;
 
 /**
  * 僵尸鸡骑士生成概率配置化。
@@ -15,7 +15,8 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
  *   <li>“骑乘附近已有鸡”（{@code if (nextFloat() < 0.05D)}）</li>
  *   <li>“生成新鸡并骑乘”（{@code else if (nextFloat() < 0.05D)}）</li>
  * </ul>
- * 两处均为独立、无难度耦合的掷骰。此处用 {@code @ModifyConstant} 统一替换为配置项
+ * 两处均为独立、无难度耦合的掷骰。此处用 {@code @ModifyExpressionValue} 包裹该常量
+ * （而非 {@code @ModifyConstant}，避免与其它模组在同一常量上互斥），统一替换为配置项
  * {@code zombie.chicken_jockey_chance}；配置为 0.0 时两处恒为 false，小僵尸照常生成
  * 但鸡骑士彻底消失。
  * <p>
@@ -26,7 +27,8 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
 @Mixin(Zombie.class)
 public abstract class ZombieMixin {
 
-    @ModifyConstant(method = "finalizeSpawn", constant = @Constant(doubleValue = 0.05D))
+    @ModifyExpressionValue(method = "finalizeSpawn",
+            at = @At(value = "CONSTANT", args = "doubleValue=0.05D"))
     private double difficultyOverhaul$applyChickenJockeyChance(double original) {
         return DifficultyOverhaulConfig.zombieChickenJockeyChance();
     }
