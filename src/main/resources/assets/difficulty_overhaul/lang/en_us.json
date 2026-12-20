@@ -19,7 +19,11 @@
   "difficulty_overhaul.mode.grandmaster.info": "Hostile mobs deal 2.25x damage and have 2.25x health. Their armor is nearly impenetrable, and they see farther. Hunger bar depletes and drains all health.",
   "difficulty_overhaul.mode.god": "God",
   "difficulty_overhaul.mode.god.info": "The world itself fights back. Mobs deal 2.5x damage, their armor is unbreakable, they see farther, and hunger never rests. Only the worthy survive.",
-  "difficulty_overhaul.commands.invalid_mode": "Unknown difficulty mode. Valid modes: peaceful, casual, easy, normal, advanced, hard, expert, master, grandmaster, god",
+  "difficulty_overhaul.mode.apocalypse": "Apocalypse",
+  "difficulty_overhaul.mode.apocalypse.info": "The world itself fights back. Mobs deal 2.75x damage, have 2.75x health and armor, and take 25% less damage after armor. They can sense targets through walls, and pain spreads their anger to nearby allies.",
+  "difficulty_overhaul.mode.doomsday": "Doomsday",
+  "difficulty_overhaul.mode.doomsday.info": "Final judgment. Mobs deal 3x damage, have 3x health and armor, and take 50% less damage after armor; they keep wall-piercing senses and anger spread. Every zombie can break doors, reinforcements no longer decay by generation, and skeleton traps fire up to 5 waves.",
+  "difficulty_overhaul.commands.invalid_mode": "Unknown difficulty mode. Valid modes: peaceful, casual, easy, normal, advanced, hard, expert, master, grandmaster, god, apocalypse, doomsday",
   "difficulty_overhaul.commands.difficulty_locked": "Difficulty is locked while auto progression is active",
   "difficulty_overhaul.commands.world_difficulty_locked": "World difficulty is locked in this world: only multipliers were applied",
   "difficulty_overhaul.difficulty_locked": "Difficulty is locked (cannot be adjusted during auto progression)",
@@ -28,5 +32,10 @@
   "difficulty_overhaul.progression.max": "Already at the highest difficulty mode",
   "difficulty_overhaul.debug.mode": "Difficulty mode: %s",
   "difficulty_overhaul.debug.mode_locked": "Difficulty mode: %s (locked)",
-  "difficulty_overhaul.debug.mode_unknown": "Difficulty mode: not synced"
+  "difficulty_overhaul.debug.mode_unknown": "Difficulty mode: not synced",
+  "difficulty_overhaul.commands.progression_inactive": "Auto progression is currently inactive (master switch off, or the current mode is peaceful/doomsday)",
+  "difficulty_overhaul.commands.progression_max": "Already at the highest difficulty mode",
+  "difficulty_overhaul.commands.points_added": "Added %s progression points (current: %s / %s)",
+  "difficulty_overhaul.commands.trigger_success": "Progression triggered; current difficulty mode: %s",
+  "difficulty_overhaul.commands.progression_cancelled": "This progression was cancelled by an event listener"
 }

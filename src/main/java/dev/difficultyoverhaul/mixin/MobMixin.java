@@ -19,6 +19,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.GoalSelector;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.ServerLevelAccessor;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -90,6 +91,12 @@ public abstract class MobMixin {
                 followRange.setBaseValue(target);
                 FollowRangeHelper.refresh(this.targetSelector, followRange.getValue());
             }
+        }
+
+        // 末日：所有僵尸均可破门（不再依赖原版 10% 随机或领袖分支）。
+        // 保留原版 240 tick 破门时间，不额外破坏相邻方块。
+        if (mode == DifficultyLevel.DOOMSDAY && self instanceof Zombie zombie) {
+            zombie.setCanBreakDoors(true);
         }
     }
 }

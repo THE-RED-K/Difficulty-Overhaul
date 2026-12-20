@@ -42,6 +42,7 @@ public final class DifficultyOverhaulConfig {
     private static final Map<DifficultyLevel, ModConfigSpec.ConfigValue<Double>> ARMOR_MULTS = new EnumMap<>(DifficultyLevel.class);
     private static final Map<DifficultyLevel, ModConfigSpec.ConfigValue<Double>> FOLLOW_RANGES = new EnumMap<>(DifficultyLevel.class);
     private static final Map<DifficultyLevel, ModConfigSpec.ConfigValue<Double>> RD_CAPS = new EnumMap<>(DifficultyLevel.class);
+    private static final Map<DifficultyLevel, ModConfigSpec.ConfigValue<Double>> INCOMING_DAMAGE_MULTS = new EnumMap<>(DifficultyLevel.class);
 
     /** 三个大开关：开启后所有模式统一使用下方全局倍率 */
     public static final ModConfigSpec.BooleanValue GLOBAL_DAMAGE_ENABLED;
@@ -78,30 +79,59 @@ public final class DifficultyOverhaulConfig {
     public static final ModConfigSpec.IntValue RD_ENCHANT_LEVEL_ROLL;
 
     /**
+     * 僵尸鸡骑士（小僵尸骑乘鸡）的生成概率（0.0~1.0，默认 0.05）。
+     * 同时作用于原版 {@code Zombie#finalizeSpawn} 中“骑乘附近已有鸡”与“生成新鸡”两处掷骰。
+     */
+    public static final ModConfigSpec.DoubleValue ZOMBIE_CHICKEN_JOCKEY_CHANCE;
+
+    /**
+     * 小僵尸生成概率（0.0~1.0，默认 0.05），接管 {@code Zombie#getSpawnAsBabyOdds}。
+     */
+    public static final ModConfigSpec.DoubleValue BABY_ZOMBIE_CHANCE;
+
+    /**
      * 模式随进度自动演进总开关（默认关闭）。关闭后本小节以下所有配置项全部失效，
-     * 即不会监听 Boss 击杀、不考虑 forge:bosses 标签与自定义生物列表，也不锁定难度。
+     * 即不会监听任何击杀/事件、不考虑生物白名单或黑名单，也不锁定难度。
      */
     public static final ModConfigSpec.BooleanValue AUTO_PROGRESSION_ENABLED;
     /**
-     * 击杀拥有 forge:bosses 标签的生物是否触发难度演进（默认开启）。
-     * 该标签由 NeoForge 预置并在数据包中的 data/neoforge/tags/entity_types/bosses.json 定义，
-     * 通常包含原版的凋灵/末影龙；整合包可在其中追加监守者与远古守卫者等。
-     * 关闭本开关后，只有下方 {@link #AUTO_PROGRESSION_BOSSES} 列表中的生物能触发演进。
+     * 击杀拥有 c:bosses 标签的生物是否触发难度演进（默认开启）。
+     * 1.21.1 的 Tags.EntityTypes.BOSSES 实际指向 c:bosses（data/c/tags/entity_type/bosses.json），
+     * 内置凋灵/末影龙并可选包含 #forge:bosses；整合包可在数据包中追加监守者与远古守卫者等。
+     * 关闭本开关后，仍可通过下方白名单指定触发演进的生物。
      */
     public static final ModConfigSpec.BooleanValue AUTO_PROGRESSION_USE_FORGE_BOSSES_TAG;
     /**
-     * 触发难度演进的额外生物注册 ID 列表（默认空）。击杀列表中任一生物都会应用自动演进，
-     * 不受 forge:bosses 标签开关影响。填写形如 minecraft:wither / modid:boss 的注册 ID。
+     * 自动演进生物白名单：击杀列表中任一生物按“Boss 触发源”处理（获得 points_per_boss 点数），
+     * 不受 use_forge_bosses_tag 开关影响。填写完整的注册 ID，如 minecraft:wither / modid:boss。
+     * 原 boss_list 配置项已重构为本白名单。
      */
-    public static final ModConfigSpec.ConfigValue<List<? extends String>> AUTO_PROGRESSION_BOSSES;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> AUTO_PROGRESSION_MOB_WHITELIST;
+    /**
+     * 自动演进生物黑名单：击杀列表中任一生物一律不触发演进（黑名单优先于 Boss 标签/白名单/普通击杀），
+     * 也不会派发 ProgressionTriggerEvent。填写完整注册 ID，默认空。
+     */
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> AUTO_PROGRESSION_MOB_BLACKLIST;
+    /**
+     * 是否允许击杀普通生物（非 Boss/白名单/黑名单的 Mob）累积演进点数，默认关闭。
+     * 开启后每次玩家击杀普通生物获得 points_per_regular_mob 点（默认 100），
+     * 仍受总开关、和平/末日静默失效与自动演进锁规则约束。
+     */
+    public static final ModConfigSpec.BooleanValue AUTO_PROGRESSION_KILL_REGULAR_MOBS;
+    /**
+     * 击杀一只普通生物获得的难度点数（默认 100.0，仅 kill_regular_mobs 开启时生效）。
+     * 支持 1 位小数（四舍五入到 0.1），设为 0.0 时不加分。
+     */
+    public static final ModConfigSpec.DoubleValue AUTO_PROGRESSION_POINTS_PER_REGULAR_MOB;
     /**
      * 自动演进期间锁定难度（默认开启）：生效时玩家无法手动调整模式
-     * （相当于原版的难度锁按钮开启，命令与按钮都会被拦截），只能由击杀 Boss 自动演进。
+     * （相当于原版的难度锁按钮开启，命令与按钮都会被拦截），只能由触发源自动演进。
      */
     public static final ModConfigSpec.BooleanValue AUTO_PROGRESSION_LOCK_DIFFICULTY;
     /**
-     * 击杀一个触发源生物获得的难度点数（默认 10000.0，即默认击杀 1 个 Boss 直接升 1 档）。
-     * 支持 1 位小数：设为 0.1 时最多需要 10 万次击杀才能攒满一档，设为 0.0 则击杀不再累计点数。
+     * 击杀一个 Boss 触发源生物（Boss 标签 / 白名单 / ProgressionTriggerEvent）获得的难度点数
+     * （默认 10000.0，即默认击杀 1 个 Boss 直接升 1 档）。
+     * 支持 1 位小数：设为 0.1 时最多需要 10 万次击杀才能攒满一档，设为 0.0 则不再累计点数。
      * 点数按存档保存，手动切换模式不会清空。
      */
     public static final ModConfigSpec.DoubleValue AUTO_PROGRESSION_POINTS_PER_BOSS;
@@ -111,19 +141,35 @@ public final class DifficultyOverhaulConfig {
     public static final ModConfigSpec.DoubleValue AUTO_PROGRESSION_POINTS_PER_LEVEL;
 
     /**
-     * 小僵尸生成概率（默认 0.05，即原版 5%）。范围 0.0~1.0；
-     * 配置为 0.0 时小僵尸完全无法生成（原版每只僵尸生成时独立掷骰）。
-     * 可供整合包作者调高或关闭该概率。
+     * 进入新维度自动演进开关（默认关闭）。
      */
-    public static final ModConfigSpec.DoubleValue BABY_ZOMBIE_CHANCE;
-
+    public static final ModConfigSpec.BooleanValue AUTO_PROGRESSION_DIMENSION_ENABLED;
     /**
-     * 僵尸鸡骑士生成概率（全局统一，默认 0.05 即原版 5%）。范围 0.0~1.0。
-     * 原版在 Zombie#finalizeSpawn 中对“骑乘附近已有鸡”与“生成新鸡”分别独立
-     * 掷骰的概率均为 5%；此处将两处统一替换为该配置值。设为 0.0 时鸡骑士彻底
-     * 不再生成，但小僵尸本身不受影响。
+     * 首次进入一个计分维度获得的难度点数（默认 10000.0，即默认直接升一档）。
      */
-    public static final ModConfigSpec.DoubleValue ZOMBIE_CHICKEN_JOCKEY_CHANCE;
+    public static final ModConfigSpec.DoubleValue AUTO_PROGRESSION_DIMENSION_POINTS;
+    /**
+     * 维度白名单（完整维度 ID，如 minecraft:the_nether / modid:dim）。
+     * 为空时默认放行全部维度；非空时仅白名单内维度可触发。黑名单优先。
+     */
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> AUTO_PROGRESSION_DIMENSION_WHITELIST;
+    /** 维度黑名单：命中后一律不触发，优先级最高。 */
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> AUTO_PROGRESSION_DIMENSION_BLACKLIST;
+    /**
+     * 获得新进度自动演进开关（默认关闭）。
+     */
+    public static final ModConfigSpec.BooleanValue AUTO_PROGRESSION_ADVANCEMENT_ENABLED;
+    /**
+     * 完成一个计分进度获得的难度点数（默认 500.0）。
+     */
+    public static final ModConfigSpec.DoubleValue AUTO_PROGRESSION_ADVANCEMENT_POINTS;
+    /**
+     * 进度白名单（完整进度 ID，如 minecraft:story/mine_diamond / modid:path）。
+     * 为空时默认放行除 recipes/* 配方解锁进度外的全部进度；非空时仅白名单内进度触发（白名单内可显式包含配方进度）。黑名单优先。
+     */
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> AUTO_PROGRESSION_ADVANCEMENT_WHITELIST;
+    /** 进度黑名单：命中后一律不触发，优先级最高。 */
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> AUTO_PROGRESSION_ADVANCEMENT_BLACKLIST;
 
     /**
      * 世界难度守卫开关（默认开启）：其他模组/命令绕过本模组改写世界难度后，
@@ -187,6 +233,9 @@ public final class DifficultyOverhaulConfig {
             HEALTH_MULTS.put(level, builder.defineInRange("health_multiplier", level.getDefaultHealthMult(), 0.0D, 100.0D));
             ARMOR_MULTS.put(level, builder.defineInRange("armor_multiplier", level.getDefaultArmorMult(), 0.0D, 100.0D));
             FOLLOW_RANGES.put(level, builder.defineInRange("follow_range", level.getDefaultFollowRange(), 0.0D, 256.0D));
+            INCOMING_DAMAGE_MULTS.put(level, builder.comment("Damage taken multiplier for hostile mobs (Monster), applied AFTER armor and",
+                            "magic reduction. 1.0 keeps vanilla damage; 0.75 means -25% and 0.50 means -50%.")
+                    .defineInRange("incoming_damage_multiplier", level.getDefaultIncomingDamageMult(), 0.0D, 100.0D));
             RD_CAPS.put(level, builder.comment("Regional difficulty cap for this mode (0.0 ~ 8.0).",
                             "RD starts at 0 and rises towards this cap as the world ages and the chunk is",
                             "inhabited; CRD = RD / 4, so the cap is also the special-event ceiling",
@@ -256,41 +305,93 @@ public final class DifficultyOverhaulConfig {
         GLOBAL_ARMOR_MULT = builder.comment("Global armor multiplier.").defineInRange("armor_multiplier", 1.0D, 0.0D, 100.0D);
         builder.pop();
 
-        builder.comment("Auto progression: raise the mode after defeating a boss or one of the listed",
-                        "entities. When the master switch is off, everything in this section is ignored.",
-                        "Progression is disabled while the current mode is peaceful (boss kills do not",
-                        "raise the mode, and the difficulty lock is released so players can switch back);",
-                        "GOD is the highest mode and is never exceeded.")
+        builder.comment("Auto progression: raise the mode after defeating a boss, a whitelisted entity,",
+                        "or (when enabled) ordinary mobs. When the master switch is off, everything in this",
+                        "section is ignored.",
+                        "Progression is disabled while the current mode is peaceful (kills do not raise the mode,",
+                        "and the difficulty lock is released so players can switch back).",
+                        "At DOOMSDAY auto progression also silently stops: kills are not counted, no message is",
+                        "broadcast, and the manual-change lock is released.",
+                        "Blacklist has the highest priority: a blacklisted entity never grants points and does not",
+                        "post ProgressionTriggerEvent; whitelist then grants boss points regardless of the tag switch.")
                 .push("auto_progression");
         AUTO_PROGRESSION_ENABLED = builder
                 .comment("Master switch for auto progression. Default: false; when off, the rest of this section is ignored.")
                 .define("enabled", false);
         AUTO_PROGRESSION_USE_FORGE_BOSSES_TAG = builder
-                .comment("Whether defeating an entity in the neoforge:bosses tag triggers progression. Default: true.",
-                        "NeoForge ships that tag; modpacks can add their own bosses (warden, elder guardian, ...)",
-                        "in data/neoforge/tags/entity_types/bosses.json. When disabled, only entities in",
-                        "boss_list below can trigger progression.")
+                .comment("Whether defeating an entity in the c:bosses tag triggers progression. Default: true.",
+                        "In 1.21.1 Tags.EntityTypes.BOSSES resolves to c:bosses (data/c/tags/entity_type/bosses.json),",
+                        "which contains ender_dragon, wither and optional #forge:bosses; modpacks can add their own",
+                        "bosses in a data pack. When disabled, only whitelisted / blacklist-free entities can trigger",
+                        "boss progression.")
                 .define("use_forge_bosses_tag", true);
-        AUTO_PROGRESSION_BOSSES = builder
-                .comment("Extra entity ids that trigger progression (default: empty).",
-                        "Use registry ids such as minecraft:wither or modid:boss; defeating any listed",
-                        "entity applies progression regardless of use_forge_bosses_tag.")
-                .defineList("boss_list", new ArrayList<>(), element -> element instanceof String);
+        AUTO_PROGRESSION_MOB_WHITELIST = builder
+                .comment("Entity ids always treated as boss-level triggers, awarding points_per_boss (default: empty).",
+                        "Use full registry ids such as minecraft:wither or modid:boss; works regardless of",
+                        "use_forge_bosses_tag. Replaces the old boss_list option.")
+                .defineList("mob_whitelist", new ArrayList<>(), element -> element instanceof String);
+        AUTO_PROGRESSION_MOB_BLACKLIST = builder
+                .comment("Entity ids that never trigger progression (default: empty).",
+                        "Blacklist overrides the bosses tag, whitelist and regular-mob kills; blacklisted kills",
+                        "also skip ProgressionTriggerEvent. Use full registry ids such as minecraft:zombie.")
+                .defineList("mob_blacklist", new ArrayList<>(), element -> element instanceof String);
+        AUTO_PROGRESSION_KILL_REGULAR_MOBS = builder
+                .comment("Whether killing an ordinary Mob (not a boss/whitelisted/blacklisted entity) grants",
+                        "progression points. Default: false. Player kills only; excludes bosses and players.")
+                .define("kill_regular_mobs", false);
+        AUTO_PROGRESSION_POINTS_PER_REGULAR_MOB = builder
+                .comment("Points granted by one ordinary mob kill when kill_regular_mobs is enabled.",
+                        "Default: 100.0 (one decimal place supported; 0.0 grants no points).")
+                .defineInRange("points_per_regular_mob", 100.0D, 0.0D, 1000000000.0D);
         AUTO_PROGRESSION_LOCK_DIFFICULTY = builder
                 .comment("Lock manual mode changes during auto progression (like the vanilla difficulty",
-                        "lock button): commands and the button are rejected, only boss kills can raise",
+                        "lock button): commands and the button are rejected, only trigger sources can raise",
                         "the mode. Default: true.")
                 .define("lock_difficulty", true);
         AUTO_PROGRESSION_POINTS_PER_BOSS = builder
-                .comment("Difficulty points granted by one boss kill. Default: 10000.0, so one kill",
-                        "raises exactly one mode step. One decimal place is supported (rounded to 0.1):",
-                        "0.1 makes a step need up to 100000 kills, 0.0 stops kills from adding points.",
+                .comment("Difficulty points granted by one boss-level trigger kill (boss tag / whitelist /",
+                        "ProgressionTriggerEvent). Default: 10000.0, so one kill raises exactly one mode step.",
+                        "One decimal place is supported (rounded to 0.1); 0.0 stops boss kills from adding points.",
                         "Points are stored per world and are kept when the mode is changed manually.")
                 .defineInRange("points_per_boss", 10000.0D, 0.0D, 1000000000.0D);
         AUTO_PROGRESSION_POINTS_PER_LEVEL = builder
                 .comment("Difficulty points required for one mode step. Default: 10000.0.",
                         "One decimal place is supported (rounded to 0.1, minimum 0.1).")
                 .defineInRange("points_per_level", 10000.0D, 0.1D, 1000000000.0D);
+
+        builder.push("dimension");
+        AUTO_PROGRESSION_DIMENSION_ENABLED = builder
+                .comment("Master switch for awarding progression points on first entering a new dimension. Default: false.")
+                .define("enabled", false);
+        AUTO_PROGRESSION_DIMENSION_POINTS = builder
+                .comment("Points granted on the first visit to a counted dimension. Default: 10000.0 (one mode step).",
+                        "Counted once per player per dimension id and persisted in player data.")
+                .defineInRange("points", 10000.0D, 0.0D, 1000000000.0D);
+        AUTO_PROGRESSION_DIMENSION_WHITELIST = builder
+                .comment("Dimension ids allowed to trigger progression (full ids, e.g. minecraft:the_nether).",
+                        "Empty = all dimensions allowed; non-empty = whitelist-only. Blacklist always wins.")
+                .defineList("whitelist", new ArrayList<>(), element -> element instanceof String);
+        AUTO_PROGRESSION_DIMENSION_BLACKLIST = builder
+                .comment("Dimension ids that never trigger progression. Blacklist has the highest priority.")
+                .defineList("blacklist", new ArrayList<>(), element -> element instanceof String);
+        builder.pop();
+        builder.push("advancement");
+        AUTO_PROGRESSION_ADVANCEMENT_ENABLED = builder
+                .comment("Master switch for awarding progression points when earning an advancement. Default: false.",
+                        "Each advancement is counted once per player. Recipe-unlock advancements (path recipes/*)",
+                        "are ignored by default unless explicitly listed in the whitelist.")
+                .define("enabled", false);
+        AUTO_PROGRESSION_ADVANCEMENT_POINTS = builder
+                .comment("Points granted for one counted advancement. Default: 500.0.")
+                .defineInRange("points", 500.0D, 0.0D, 1000000000.0D);
+        AUTO_PROGRESSION_ADVANCEMENT_WHITELIST = builder
+                .comment("Advancement ids allowed to trigger progression (full ids, e.g. minecraft:story/mine_diamond).",
+                        "Empty = all non-recipe advancements allowed; non-empty = whitelist-only. Blacklist always wins.")
+                .defineList("whitelist", new ArrayList<>(), element -> element instanceof String);
+        AUTO_PROGRESSION_ADVANCEMENT_BLACKLIST = builder
+                .comment("Advancement ids that never trigger progression. Blacklist has the highest priority.")
+                .defineList("blacklist", new ArrayList<>(), element -> element instanceof String);
+        builder.pop();
         builder.pop();
 
         BABY_ZOMBIE_CHANCE = builder
@@ -438,9 +539,10 @@ public final class DifficultyOverhaulConfig {
      * @param armor        护甲倍率
      * @param followRange  怪物基础索敌距离（格）
      * @param rdCap        该模式的区域难度上限（0~8）
+     * @param incomingDamage 怪物在护甲结算后受到的伤害倍率
      */
     public record ModeTuning(double damage, double health, double armor,
-                             double followRange, double rdCap) {
+                             double followRange, double rdCap, double incomingDamage) {
     }
 
     /** 已解析的每档数值；null 表示需要重建（配置加载后、热重载后）。 */
@@ -466,7 +568,7 @@ public final class DifficultyOverhaulConfig {
     }
 
     private static Map<DifficultyLevel, ModeTuning> resolveTunings() {
-        // 全局开关只读一次：10 档共用同一份结果
+        // 全局开关只读一次：所有档位共用同一份结果
         boolean useGlobalDamage = GLOBAL_DAMAGE_ENABLED.get();
         boolean useGlobalHealth = GLOBAL_HEALTH_ENABLED.get();
         boolean useGlobalArmor = GLOBAL_ARMOR_ENABLED.get();
@@ -481,7 +583,8 @@ public final class DifficultyOverhaulConfig {
                     useGlobalHealth ? globalHealth : HEALTH_MULTS.get(level).get(),
                     useGlobalArmor ? globalArmor : ARMOR_MULTS.get(level).get(),
                     FOLLOW_RANGES.get(level).get(),
-                    RD_CAPS.get(level).get()));
+                    RD_CAPS.get(level).get(),
+                    INCOMING_DAMAGE_MULTS.get(level).get()));
         }
         return map;
     }
@@ -510,6 +613,11 @@ public final class DifficultyOverhaulConfig {
      */
     public static double followRange(DifficultyLevel level) {
         return tuning(level).followRange();
+    }
+
+    /** 某模式生效的怪物护甲后受伤倍率（1.0 为原版，无全局开关）。 */
+    public static double incomingDamageMult(DifficultyLevel level) {
+        return tuning(level).incomingDamage();
     }
 
     /** 某模式生效的区域难度上限（0~8）。 */
@@ -605,9 +713,9 @@ public final class DifficultyOverhaulConfig {
         return (int) Math.round(RD_HUSK_HUNGER_SECONDS.get() * 20.0D);
     }
 
-    /** 档位默认的区域难度上限：和平/休闲 0，简单 1 …… 神明 8。 */
+    /** 档位默认的区域难度上限：和平/休闲 0，简单 1 …… 神明 8；更高档保持 8 封顶。 */
     private static double defaultRdCap(DifficultyLevel level) {
-        return Math.max(0, level.ordinal() - 1);
+        return Math.max(0, Math.min(8, level.ordinal() - 1));
     }
 
     /** 僵尸鸡骑士生成概率（0.0~1.0，全局统一）。 */
@@ -631,25 +739,42 @@ public final class DifficultyOverhaulConfig {
     }
 
     /**
-     * 自动演进当前是否实际生效：总开关开启且当前模式不是和平。
-     * 和平模式下自动禁用演进（不会因击杀 Boss 提升难度），
+     * 自动演进当前是否实际生效：总开关开启，且当前模式既不是和平也不是末日。
+     * 和平模式下自动禁用演进（不会因击杀 Boss 提升难度）；
+     * 到达末日封顶后同样静默失效，不再处理击杀、不累计点数、不广播，
      * 同时难度锁同步失效，允许玩家手动切换回其他模式。
      */
     public static boolean autoProgressionActive() {
-        return autoProgressionEnabled() && getMode() != DifficultyLevel.PEACEFUL;
+        DifficultyLevel mode = getMode();
+        return autoProgressionEnabled()
+                && mode != DifficultyLevel.PEACEFUL
+                && mode != DifficultyLevel.DOOMSDAY;
     }
 
-    /** 是否采用 forge:bosses 标签判定触发演进（未激活时恒为 false）。 */
+    /** 是否采用 c:bosses 标签判定触发演进（未激活时恒为 false）。 */
     public static boolean useForgeBossesTag() {
         return autoProgressionActive() && AUTO_PROGRESSION_USE_FORGE_BOSSES_TAG.get();
     }
 
-    /** 触发演进的额外生物注册 ID 列表（未激活时为空列表）。 */
-    public static List<? extends String> autoProgressionBosses() {
+    /** 自动演进生物白名单（未激活时为空列表）。 */
+    public static List<? extends String> autoProgressionMobWhitelist() {
         if (!autoProgressionActive()) {
             return List.of();
         }
-        return AUTO_PROGRESSION_BOSSES.get();
+        return AUTO_PROGRESSION_MOB_WHITELIST.get();
+    }
+
+    /** 自动演进生物黑名单（未激活时为空列表）。 */
+    public static List<? extends String> autoProgressionMobBlacklist() {
+        if (!autoProgressionActive()) {
+            return List.of();
+        }
+        return AUTO_PROGRESSION_MOB_BLACKLIST.get();
+    }
+
+    /** 是否允许击杀普通生物累积演进点数（未激活时恒为 false）。 */
+    public static boolean autoProgressionKillRegularMobs() {
+        return autoProgressionActive() && AUTO_PROGRESSION_KILL_REGULAR_MOBS.get();
     }
 
     /** 自动演进期间是否锁定手动调整难度（未激活时恒为 false）。 */
@@ -669,6 +794,17 @@ public final class DifficultyOverhaulConfig {
     }
 
     /**
+     * 击杀一只普通生物获得的难度点数（十分位整数）。配置值四舍五入到 1 位小数；
+     * 未激活或 kill_regular_mobs 关闭时恒为 0。
+     */
+    public static long autoProgressionPointsPerRegularMobTenths() {
+        if (!autoProgressionActive() || !AUTO_PROGRESSION_KILL_REGULAR_MOBS.get()) {
+            return 0L;
+        }
+        return Math.max(0L, Math.round(AUTO_PROGRESSION_POINTS_PER_REGULAR_MOB.get() * 10.0D));
+    }
+
+    /**
      * 每提升一档模式所需的难度点数，换算为 0.1 点的整数倍；最小 0.1（防止除零/无限升档）。
      */
     public static long autoProgressionPointsPerLevelTenths() {
@@ -678,6 +814,53 @@ public final class DifficultyOverhaulConfig {
     /** 小僵尸生成概率（0.0~1.0，0.0 表示小僵尸完全无法生成）。 */
     public static double babyZombieChance() {
         return BABY_ZOMBIE_CHANCE.get();
+    }
+
+
+    /** 首次进入新维度是否触发自动演进（未激活时恒为 false）。 */
+    public static boolean autoProgressionDimensionEnabled() {
+        return autoProgressionActive() && AUTO_PROGRESSION_DIMENSION_ENABLED.get();
+    }
+
+    /** 首次进入一个计分维度获得的难度点数（十分位整数）；未开启时恒为 0。 */
+    public static long autoProgressionPointsPerDimensionTenths() {
+        if (!autoProgressionDimensionEnabled()) {
+            return 0L;
+        }
+        return Math.max(0L, Math.round(AUTO_PROGRESSION_DIMENSION_POINTS.get() * 10.0D));
+    }
+
+    /** 维度白名单（未激活或开关关闭时为空列表）。 */
+    public static List<? extends String> autoProgressionDimensionWhitelist() {
+        return autoProgressionDimensionEnabled() ? AUTO_PROGRESSION_DIMENSION_WHITELIST.get() : List.of();
+    }
+
+    /** 维度黑名单（未激活或开关关闭时为空列表）。 */
+    public static List<? extends String> autoProgressionDimensionBlacklist() {
+        return autoProgressionDimensionEnabled() ? AUTO_PROGRESSION_DIMENSION_BLACKLIST.get() : List.of();
+    }
+
+    /** 获得新进度是否触发自动演进（未激活时恒为 false）。 */
+    public static boolean autoProgressionAdvancementEnabled() {
+        return autoProgressionActive() && AUTO_PROGRESSION_ADVANCEMENT_ENABLED.get();
+    }
+
+    /** 完成一个计分进度获得的难度点数（十分位整数）；未开启时恒为 0。 */
+    public static long autoProgressionPointsPerAdvancementTenths() {
+        if (!autoProgressionAdvancementEnabled()) {
+            return 0L;
+        }
+        return Math.max(0L, Math.round(AUTO_PROGRESSION_ADVANCEMENT_POINTS.get() * 10.0D));
+    }
+
+    /** 进度白名单（未激活或开关关闭时为空列表）。 */
+    public static List<? extends String> autoProgressionAdvancementWhitelist() {
+        return autoProgressionAdvancementEnabled() ? AUTO_PROGRESSION_ADVANCEMENT_WHITELIST.get() : List.of();
+    }
+
+    /** 进度黑名单（未激活或开关关闭时为空列表）。 */
+    public static List<? extends String> autoProgressionAdvancementBlacklist() {
+        return autoProgressionAdvancementEnabled() ? AUTO_PROGRESSION_ADVANCEMENT_BLACKLIST.get() : List.of();
     }
 
     /** 客户端记住的模式，解析失败时回退到普通。 */

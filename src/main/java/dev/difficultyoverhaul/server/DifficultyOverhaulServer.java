@@ -9,6 +9,14 @@ import dev.difficultyoverhaul.api.ProgressionTriggerEvent;
 import dev.difficultyoverhaul.config.DifficultyOverhaulConfig;
 import dev.difficultyoverhaul.network.DifficultyOverhaulNetwork;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import org.jetbrains.annotations.Nullable;
+import net.minecraft.advancements.AdvancementHolder;
+import net.neoforged.neoforge.event.entity.player.AdvancementEvent;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -23,6 +31,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -41,6 +50,11 @@ import java.util.Set;
 
 /**
  * 服务器侧逻辑：模式切换、难度强制、/difficulty 命令注册与模式随进度自动演进。
+ *
+ * <p><b>关于“获得新物品”触发：</b>本模组有意不实现该触发源。FTB Quests（FTBQ）已提供成熟的
+ * 新物品检测与任务系统，重复实现既增加兼容/性能维护成本，也难以覆盖各种获取路径；
+ * 如确需按新物品推进难度，推荐在 FTBQ 中配置物品任务，并在任务奖励命令中调用
+ * {@code /difficultyoverhaul addpoints <点数>} 或 {@code /difficultyoverhaul trigger}。
  */
 public final class DifficultyOverhaulServer {
     private static final Logger LOGGER = LoggerFactory.getLogger(DifficultyOverhaul.MOD_ID);
@@ -52,6 +66,10 @@ public final class DifficultyOverhaulServer {
             new SimpleCommandExceptionType(Component.translatable("difficulty_overhaul.commands.invalid_mode"));
     private static final SimpleCommandExceptionType ERROR_DIFFICULTY_LOCKED =
             new SimpleCommandExceptionType(Component.translatable("difficulty_overhaul.commands.difficulty_locked"));
+    private static final SimpleCommandExceptionType ERROR_PROGRESSION_INACTIVE =
+            new SimpleCommandExceptionType(Component.translatable("difficulty_overhaul.commands.progression_inactive"));
+    private static final SimpleCommandExceptionType ERROR_PROGRESSION_MAX =
+            new SimpleCommandExceptionType(Component.translatable("difficulty_overhaul.commands.progression_max"));
 
     /**
      * 集成服务器新建世界时待应用的模式。
@@ -82,12 +100,18 @@ public final class DifficultyOverhaulServer {
     private static volatile DifficultyLevel lastConfiguredMode;
 
     /**
-     * 触发演进的注册 ID 缓存。
+     * 触发演进的生物白名单/黑名单注册 ID 缓存。
      * <p>
      * 击杀判定是热路径（刷怪塔每秒几十次），原先每次都查注册表再遍历字符串列表；
      * 这里缓存成 {@code Set}，配置热重载/服务器启动时置空以重建。
      */
-    private static volatile Set<String> progressionBossIds;
+    private static volatile Set<String> progressionWhitelistIds;
+    private static volatile Set<String> progressionBlacklistIds;
+
+    /** 玩家持久化 NBT：已奖励过的维度 ID 列表（每个维度每位玩家只计一次）。 */
+    private static final String PERSISTENT_DIMENSION_KEY = "DifficultyOverhaulAwardedDimensions";
+    /** 玩家持久化 NBT：已奖励过的进度 ID 列表（每个进度每位玩家只计一次）。 */
+    private static final String PERSISTENT_ADVANCEMENT_KEY = "DifficultyOverhaulAwardedAdvancements";
 
     private DifficultyOverhaulServer() {
     }
@@ -124,7 +148,8 @@ public final class DifficultyOverhaulServer {
         // 新服务器实例：清空上一个世界留下的“已应用模式”记录
         lastAppliedMode = null;
 
-        progressionBossIds = null;
+        progressionWhitelistIds = null;
+        progressionBlacklistIds = null;
         ModeSavedData data = ModeSavedData.get(server);
         // 迁移判定必须在写入本世界模式之前：此刻 data.getMode() != null
         // 才说明“旧版本管理过这个世界”（旧版本会无条件给它加难度锁）
@@ -256,7 +281,7 @@ public final class DifficultyOverhaulServer {
      * 默认 {@code points_per_boss = points_per_level = 10000.0}，因此默认击杀 1 个 Boss 正好升 1 档；
      * 把每只点数配成 0.1 时最多需要 10 万次击杀。
      * 和平模式自动禁用演进（见 {@link DifficultyOverhaulConfig#autoProgressionActive}），
-     * 最高档（神明）封顶不再提升。
+     * 最高档（末日）封顶不再提升。
      */
     @SubscribeEvent
     public static void onLivingDeath(LivingDeathEvent event) {
@@ -272,33 +297,114 @@ public final class DifficultyOverhaulServer {
         if (!(killer instanceof Player player)) {
             return;
         }
-        // 内置触发源优先；不成立时再给其他模组一次机会（见 ProgressionTriggerEvent）
-        if (!isProgressionTrigger(killed) && !postProgressionTriggerEvent(killed, player)) {
+        // 黑名单优先级最高：不触发任何演进，也不派发扩展事件
+        if (autoProgressionBlacklistContains(killed.getType())) {
+            return;
+        }
+        // 内置 Boss 触发源（标签/白名单）优先；不成立时给其他模组一次机会（见 ProgressionTriggerEvent）
+        boolean bossTrigger = isProgressionTrigger(killed) || postProgressionTriggerEvent(killed, player);
+        // 普通生物击杀：仅对 Mob 生效（排除玩家、盔甲架等非 Mob 实体），且需显式开启
+        boolean regularTrigger = !bossTrigger
+                && DifficultyOverhaulConfig.autoProgressionKillRegularMobs()
+                && killed instanceof Mob;
+        if (!bossTrigger && !regularTrigger) {
             return;
         }
         MinecraftServer server = killed.level().getServer();
         if (server == null) {
             return;
         }
-        DifficultyLevel current = DifficultyOverhaulConfig.getMode();
-        if (nextProgressionLevel(current) == null) {
-            // 已处于最高档，仅提醒（也不再累积点数）
-            server.getPlayerList().broadcastSystemMessage(
-                    Component.translatable("difficulty_overhaul.progression.max"), false);
+        long awardedPoints = bossTrigger
+                ? DifficultyOverhaulConfig.autoProgressionPointsPerBossTenths()
+                : DifficultyOverhaulConfig.autoProgressionPointsPerRegularMobTenths();
+        awardProgressionPointsAndAdvance(server, killed, player,
+                bossTrigger ? "boss_kill" : "regular_mob_kill", typeId(killed.getType()), awardedPoints);
+    }
+
+    /** 首次进入计分维度时加分并结算升档（每位玩家每个维度只计一次）。 */
+    @SubscribeEvent
+    public static void onPlayerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (!DifficultyOverhaulConfig.autoProgressionDimensionEnabled()) {
             return;
         }
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        String id = event.getTo().location().toString();
+        if (!isAllowedByLists(id,
+                DifficultyOverhaulConfig.autoProgressionDimensionWhitelist(),
+                DifficultyOverhaulConfig.autoProgressionDimensionBlacklist())) {
+            return;
+        }
+        if (!markPlayerAwardOnce(player, PERSISTENT_DIMENSION_KEY, id)) {
+            return;
+        }
+        MinecraftServer server = player.getServer();
+        if (server == null) {
+            return;
+        }
+        awardProgressionPointsAndAdvance(server, null, player, "dimension", id,
+                DifficultyOverhaulConfig.autoProgressionPointsPerDimensionTenths());
+    }
 
-        // 难度点数：先按本次击杀加点，再逐档结算（点数可能一次攒够多档）
+    /** 完成计分进度时加分并结算升档（每位玩家每个进度只计一次，默认忽略 recipes/*）。 */
+    @SubscribeEvent
+    public static void onAdvancementEarn(AdvancementEvent.AdvancementEarnEvent event) {
+        if (!DifficultyOverhaulConfig.autoProgressionAdvancementEnabled()) {
+            return;
+        }
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        AdvancementHolder advancement = event.getAdvancement();
+        ResourceLocation key = advancement.id();
+        String id = key.toString();
+        if (!isAllowedByLists(id,
+                DifficultyOverhaulConfig.autoProgressionAdvancementWhitelist(),
+                DifficultyOverhaulConfig.autoProgressionAdvancementBlacklist())) {
+            return;
+        }
+        // 白名单为空时默认忽略配方解锁进度，避免开局大量配方进度刷分；白名单可显式放行
+        if (DifficultyOverhaulConfig.autoProgressionAdvancementWhitelist().isEmpty()
+                && key.getPath().startsWith("recipes/")) {
+            return;
+        }
+        if (!markPlayerAwardOnce(player, PERSISTENT_ADVANCEMENT_KEY, id)) {
+            return;
+        }
+        MinecraftServer server = player.getServer();
+        if (server == null) {
+            return;
+        }
+        awardProgressionPointsAndAdvance(server, null, player, "advancement", id,
+                DifficultyOverhaulConfig.autoProgressionPointsPerAdvancementTenths());
+    }
+
+    /**
+     * 增加点数并逐档结算自动演进。killed 仅击杀触发时非空；player 在控制台指令触发时可为空。
+     */
+    private static void awardProgressionPointsAndAdvance(MinecraftServer server,
+                                                         @Nullable LivingEntity killed,
+                                                         @Nullable Player player,
+                                                         String triggerSource,
+                                                         @Nullable String triggerId,
+                                                         long awardedPoints) {
+        DifficultyLevel current = DifficultyOverhaulConfig.getMode();
+        if (nextProgressionLevel(current) == null) {
+            // 已处于最高档：自动演进静默失效，不广播、不累计点数。
+            return;
+        }
+        // 难度点数：先按本次触发加点，再逐档结算（点数可能一次攒够多档）
         ModeSavedData data = ModeSavedData.get(server);
         long pointsPerLevel = DifficultyOverhaulConfig.autoProgressionPointsPerLevelTenths();
-        data.addProgressionPointsTenths(DifficultyOverhaulConfig.autoProgressionPointsPerBossTenths());
+        data.addProgressionPointsTenths(awardedPoints);
 
         DifficultyLevel next;
         while (data.getProgressionPointsTenths() >= pointsPerLevel
                 && (next = nextProgressionLevel(current)) != null) {
             // 可取消的“演进即将发生”：其他模组可阻止这一次升档（模式/点数/广播都不变，点数留待下次）
-            DifficultyProgressionEvent progression =
-                    new DifficultyProgressionEvent(killed, player, current, next);
+            DifficultyProgressionEvent progression = new DifficultyProgressionEvent(
+                    killed, player, triggerSource, triggerId, current, next);
             NeoForge.EVENT_BUS.post(progression);
             if (progression.isCanceled()) {
                 break;
@@ -315,24 +421,88 @@ public final class DifficultyOverhaulServer {
     }
 
     /**
-     * 判定被杀生物是否属于自动演进的触发源：
-     * forge:bosses 标签（受开关控制，含整合包追加的监守者/远古守卫者等）
-     * 或配置列表中的注册 ID（不受标签开关影响，填注册 ID）。
+     * 直接触发一次演进（不消耗点数），供指令/外部命令调用；仍遵守事件取消与最高档封顶。
+     */
+    private static boolean triggerProgressionOnce(MinecraftServer server, @Nullable Player player, String triggerSource) {
+        DifficultyLevel current = DifficultyOverhaulConfig.getMode();
+        DifficultyLevel next = nextProgressionLevel(current);
+        if (next == null) {
+            return false;
+        }
+        DifficultyProgressionEvent event = new DifficultyProgressionEvent(
+                null, player, triggerSource, null, current, next);
+        NeoForge.EVENT_BUS.post(event);
+        if (event.isCanceled()) {
+            return false;
+        }
+        if (!applyMode(server, next, current, true)) {
+            return false;
+        }
+        server.getPlayerList().broadcastSystemMessage(
+                Component.translatable("difficulty_overhaul.progression.level_up", next.getDisplayName()), false);
+        return true;
+    }
+
+    /** 黑白名单判定：黑名单优先；白名单为空默认放行，非空仅放行白名单。 */
+    private static boolean isAllowedByLists(String id, java.util.List<? extends String> whitelist,
+                                            java.util.List<? extends String> blacklist) {
+        if (blacklist.contains(id)) {
+            return false;
+        }
+        return whitelist.isEmpty() || whitelist.contains(id);
+    }
+
+    /** 记录玩家一次性奖励；已记录过返回 false。数据存于玩家持久化 NBT 随玩家存档保存。 */
+    private static boolean markPlayerAwardOnce(ServerPlayer player, String nbtKey, String id) {
+        CompoundTag persistent = player.getPersistentData();
+        ListTag list = persistent.getList(nbtKey, Tag.TAG_STRING);
+        for (int i = 0; i < list.size(); i++) {
+            if (id.equals(list.getString(i))) {
+                return false;
+            }
+        }
+        list.add(StringTag.valueOf(id));
+        persistent.put(nbtKey, list);
+        return true;
+    }
+
+    /**
+     * 判定被杀生物是否属于 Boss 级触发源：
+     * Boss 实体标签（受 use_forge_bosses_tag 开关控制）或白名单中的注册 ID。
      */
     private static boolean isProgressionTrigger(LivingEntity killed) {
         return (DifficultyOverhaulConfig.useForgeBossesTag()
                 && killed.getType().is(Tags.EntityTypes.BOSSES))
-                || autoProgressionBossListContains(killed.getType());
+                || autoProgressionWhitelistContains(killed.getType());
     }
 
-    private static boolean autoProgressionBossListContains(EntityType<?> type) {
-        Set<String> ids = progressionBossIds;
+    private static boolean autoProgressionWhitelistContains(EntityType<?> type) {
+        Set<String> ids = progressionWhitelistIds;
         if (ids == null) {
-            ids = Set.copyOf(DifficultyOverhaulConfig.autoProgressionBosses());
-            progressionBossIds = ids;
+            ids = Set.copyOf(DifficultyOverhaulConfig.autoProgressionMobWhitelist());
+            progressionWhitelistIds = ids;
         }
+        return containsTypeId(ids, type);
+    }
+
+    private static boolean autoProgressionBlacklistContains(EntityType<?> type) {
+        Set<String> ids = progressionBlacklistIds;
+        if (ids == null) {
+            ids = Set.copyOf(DifficultyOverhaulConfig.autoProgressionMobBlacklist());
+            progressionBlacklistIds = ids;
+        }
+        return containsTypeId(ids, type);
+    }
+
+    private static boolean containsTypeId(Set<String> ids, EntityType<?> type) {
+        String id = typeId(type);
+        return id != null && ids.contains(id);
+    }
+
+    @Nullable
+    private static String typeId(EntityType<?> type) {
         ResourceLocation key = EntityType.getKey(type);
-        return key != null && ids.contains(key.toString());
+        return key == null ? null : key.toString();
     }
 
     /**
@@ -346,10 +516,10 @@ public final class DifficultyOverhaulServer {
     }
 
     /**
-     * 沿 Enum 顺序取下一档模式；已是最高档（神明）时返回 null。
+     * 沿 Enum 顺序取下一档模式；已是最高档（末日）时返回 null。
      * <p>
-     * 注意：演进沿 {@link DifficultyLevel#values()} 的声明顺序（和平最低、神明最高）。
-     * 神明（GOD）作为最高档被显式封顶：继续击杀 Boss 不再提升模式，也不会产生越界。
+     * 注意：演进沿 {@link DifficultyLevel#values()} 的声明顺序（和平最低、末日最高）。
+     * 末日（DOOMSDAY）作为最高档被显式封顶：继续击杀 Boss 不再提升模式，也不会产生越界。
      */
     private static DifficultyLevel nextProgressionLevel(DifficultyLevel current) {
         DifficultyLevel[] values = DifficultyLevel.values();
@@ -489,8 +659,9 @@ public final class DifficultyOverhaulServer {
      * （值已被作者写入文件，无法撤销），只补发 {@link DifficultyModeChangedEvent}。
      */
     public static void onModeConfigReloaded(MinecraftServer server) {
-        // 配置变了：触发源缓存（boss_list）可能也变了，先作废
-        progressionBossIds = null;
+        // 配置变了：触发源缓存（白名单/黑名单）可能也变了，先作废
+        progressionWhitelistIds = null;
+        progressionBlacklistIds = null;
         DifficultyLevel applied = lastAppliedMode;
         if (applied == null) {
             return; // 该服务器尚未应用过模式：交给 ServerStartingEvent 统一处理
@@ -554,7 +725,14 @@ public final class DifficultyOverhaulServer {
                             }
                             return builder.buildFuture();
                         })
-                        .executes(DifficultyOverhaulServer::setModeCommand)));
+                        .executes(DifficultyOverhaulServer::setModeCommand))
+                .then(Commands.literal("addpoints")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("points", DoubleArgumentType.doubleArg(0.1D, 1000000000.0D))
+                                .executes(DifficultyOverhaulServer::addPointsCommand)))
+                .then(Commands.literal("trigger")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(DifficultyOverhaulServer::triggerProgressionCommand)));
     }
 
     /**
@@ -617,5 +795,40 @@ public final class DifficultyOverhaulServer {
                     () -> Component.translatable("difficulty_overhaul.commands.world_difficulty_locked"), false);
         }
         return mode.ordinal();
+    }
+    private static int addPointsCommand(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        if (!DifficultyOverhaulConfig.autoProgressionActive()) {
+            throw ERROR_PROGRESSION_INACTIVE.create();
+        }
+        MinecraftServer server = source.getServer();
+        double amount = DoubleArgumentType.getDouble(context, "points");
+        long tenths = Math.max(1L, Math.round(amount * 10.0D));
+        awardProgressionPointsAndAdvance(server, null, source.getPlayer(), "command_addpoints", null, tenths);
+        ModeSavedData data = ModeSavedData.get(server);
+        long points = data.getProgressionPointsTenths();
+        long required = DifficultyOverhaulConfig.autoProgressionPointsPerLevelTenths();
+        source.sendSuccess(() -> Component.translatable("difficulty_overhaul.commands.points_added",
+                formatPoints(tenths), formatPoints(points), formatPoints(required)), true);
+        return 1;
+    }
+
+    private static int triggerProgressionCommand(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        CommandSourceStack source = context.getSource();
+        if (!DifficultyOverhaulConfig.autoProgressionActive()) {
+            throw ERROR_PROGRESSION_INACTIVE.create();
+        }
+        MinecraftServer server = source.getServer();
+        if (nextProgressionLevel(DifficultyOverhaulConfig.getMode()) == null) {
+            throw ERROR_PROGRESSION_MAX.create();
+        }
+        if (!triggerProgressionOnce(server, source.getPlayer(), "command_trigger")) {
+            source.sendFailure(Component.translatable("difficulty_overhaul.commands.progression_cancelled"));
+            return 0;
+        }
+        DifficultyLevel applied = DifficultyOverhaulConfig.getMode();
+        source.sendSuccess(() -> Component.translatable("difficulty_overhaul.commands.trigger_success",
+                applied.getDisplayName()), true);
+        return 1;
     }
 }

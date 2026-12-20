@@ -17,7 +17,13 @@
     "ZombieSpawnBonusMixin",
     "SlimeSizeMixin",
     "SpiderJockeyMixin",
-    "HuskHungerMixin"
+    "HuskHungerMixin",
+    "TargetingConditionsMixin",
+    "TargetGoalMixin",
+    "BreakDoorGoalMixin",
+    "ZombieReinforcementMixin",
+    "SkeletonTrapGoalMixin",
+    "DoorInteractGoalAccessor"
   ],
   "client": [
     "OptionsScreenMixin",

@@ -17,19 +17,28 @@ import net.minecraft.network.chat.Component;
  * 特殊事件倍率下限含义：等效于“特殊事件发生概率”的下限（原版
  * {@code getSpecialMultiplier()} 的取值范围）。默认值与模式伤害倍率一致，
  * 实际生效值以 mode_multipliers.&lt;模式&gt;.special_multiplier_floor 配置项为准。
- * GOD 恒为 1.0（概率项恒满），CASUAL/PEACEFUL 恒为 0.0（概率完全随相对进度浮动）。
+ * GOD 及以上恒为 1.0（概率项恒满），CASUAL/PEACEFUL 恒为 0.0（概率完全随相对进度浮动）。
+ * <p>
+ * 特殊特性：
+ * <ul>
+ *   <li>APOCALYPSE：怪物受伤倍率默认 0.75（护甲结算后），穿墙索敌 + 仇恨传播；</li>
+ *   <li>DOOMSDAY：怪物受伤倍率默认 0.50（护甲结算后），继承天启的穿墙索敌 + 仇恨传播，
+ *       所有僵尸可破门，取消增援的两种 -0.05 衰减，骷髅陷阱最多 5 波且每波固定 50% 续发。</li>
+ * </ul>
  */
 public enum DifficultyLevel {
-    PEACEFUL("peaceful", 1.0D, 1.0D, 1.0D, 16.0D, 0.0D),
-    CASUAL("casual", 0.5D, 1.0D, 1.0D, 16.0D, 0.0D),
-    EASY("easy", 0.75D, 1.0D, 1.0D, 16.0D, 0.125D),
-    NORMAL("normal", 1.0D, 1.0D, 1.0D, 16.0D, 0.25D),
-    ADVANCED("advanced", 1.25D, 1.25D, 1.25D, 20.0D, 0.375D),
-    HARD("hard", 1.5D, 1.5D, 1.5D, 24.0D, 0.5D),
-    EXPERT("expert", 1.75D, 1.75D, 1.75D, 28.0D, 0.625D),
-    MASTER("master", 2.0D, 2.0D, 2.0D, 32.0D, 0.75D),
-    GRANDMASTER("grandmaster", 2.25D, 2.25D, 2.25D, 36.0D, 0.875D),
-    GOD("god", 2.5D, 2.5D, 2.5D, 40.0D, 1.0D);
+    PEACEFUL("peaceful", 1.0D, 1.0D, 1.0D, 16.0D, 0.0D, 1.0D),
+    CASUAL("casual", 0.5D, 1.0D, 1.0D, 16.0D, 0.0D, 1.0D),
+    EASY("easy", 0.75D, 1.0D, 1.0D, 16.0D, 0.125D, 1.0D),
+    NORMAL("normal", 1.0D, 1.0D, 1.0D, 16.0D, 0.25D, 1.0D),
+    ADVANCED("advanced", 1.25D, 1.25D, 1.25D, 20.0D, 0.375D, 1.0D),
+    HARD("hard", 1.5D, 1.5D, 1.5D, 24.0D, 0.5D, 1.0D),
+    EXPERT("expert", 1.75D, 1.75D, 1.75D, 28.0D, 0.625D, 1.0D),
+    MASTER("master", 2.0D, 2.0D, 2.0D, 32.0D, 0.75D, 1.0D),
+    GRANDMASTER("grandmaster", 2.25D, 2.25D, 2.25D, 36.0D, 0.875D, 1.0D),
+    GOD("god", 2.5D, 2.5D, 2.5D, 40.0D, 1.0D, 1.0D),
+    APOCALYPSE("apocalypse", 2.75D, 2.75D, 2.75D, 40.0D, 1.0D, 0.75D),
+    DOOMSDAY("doomsday", 3.0D, 3.0D, 3.0D, 40.0D, 1.0D, 0.5D);
 
     private final String key;
     private final double defaultDamageMult;
@@ -37,15 +46,18 @@ public enum DifficultyLevel {
     private final double defaultArmorMult;
     private final double defaultFollowRange;
     private final double defaultSpecialMultiplierFloor;
+    private final double defaultIncomingDamageMult;
 
     DifficultyLevel(String key, double defaultDamageMult, double defaultHealthMult, double defaultArmorMult,
-                    double defaultFollowRange, double defaultSpecialMultiplierFloor) {
+                    double defaultFollowRange, double defaultSpecialMultiplierFloor,
+                    double defaultIncomingDamageMult) {
         this.key = key;
         this.defaultDamageMult = defaultDamageMult;
         this.defaultHealthMult = defaultHealthMult;
         this.defaultArmorMult = defaultArmorMult;
         this.defaultFollowRange = defaultFollowRange;
         this.defaultSpecialMultiplierFloor = defaultSpecialMultiplierFloor;
+        this.defaultIncomingDamageMult = defaultIncomingDamageMult;
     }
 
     public String getKey() {
@@ -72,6 +84,15 @@ public enum DifficultyLevel {
         return defaultSpecialMultiplierFloor;
     }
 
+    public double getDefaultIncomingDamageMult() {
+        return defaultIncomingDamageMult;
+    }
+
+    /** 是否拥有穿墙索敌与仇恨传播（天启、末日；末日继承天启）。 */
+    public boolean hasPiercingSenses() {
+        return this == APOCALYPSE || this == DOOMSDAY;
+    }
+
     public Component getDisplayName() {
         return Component.translatable("difficulty_overhaul.mode." + key);
     }
@@ -85,7 +106,8 @@ public enum DifficultyLevel {
 
     public static DifficultyLevel[] buttonOrder() {
         return new DifficultyLevel[] {
-                NORMAL, ADVANCED, HARD, EXPERT, MASTER, GRANDMASTER, GOD, PEACEFUL, CASUAL, EASY
+                NORMAL, ADVANCED, HARD, EXPERT, MASTER, GRANDMASTER, GOD,
+                APOCALYPSE, DOOMSDAY, PEACEFUL, CASUAL, EASY
         };
     }
 

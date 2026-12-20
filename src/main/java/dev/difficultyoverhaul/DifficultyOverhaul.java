@@ -28,6 +28,8 @@ public class DifficultyOverhaul {
 
         // 注册服务器生命周期事件（启动时强制将世界难度设为困难）
         NeoForge.EVENT_BUS.register(DifficultyOverhaulServer.class);
+        // 怪物护甲后减伤、仇恨传播（僵尸增援硬上限在 ZombieMixin 中拦截）
+        NeoForge.EVENT_BUS.register(CombatEvents.class);
 
         // 配置热重载（手改 mode 后同步世界难度与事件）：
         // ModConfigEvent 实现 IModBusEvent，只能注册在 mod 事件总线上，
