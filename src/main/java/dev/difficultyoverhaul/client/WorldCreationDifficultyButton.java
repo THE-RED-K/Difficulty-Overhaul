@@ -15,12 +15,12 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * 创建世界界面的十档模式按钮。
+ * 创建世界界面的十二档模式按钮。
  *
  * <p><b>极限模式的两条语义</b>：
  * <ol>
  *   <li>切换到极限时，若当前模式低于困难，立即变为困难；</li>
- *   <li>极限下只在“困难~神明”之间循环。</li>
+ *   <li>极限下只在“困难~末日”之间循环。</li>
  * </ol>
  *
  * <p><b>实现约束（踩过的两个坑，不要再犯）</b>：
@@ -47,7 +47,7 @@ public final class WorldCreationDifficultyButton {
     /** 普通（非极限）候选：全部十档，保持与原版按钮一致的循环顺序。 */
     private static final List<DifficultyLevel> ALL_LEVELS = List.of(DifficultyLevel.buttonOrder());
 
-    /** 极限候选：困难~神明（仍按原有循环顺序）。 */
+    /** 极限候选：困难~末日（仍按原有循环顺序）。 */
     private static final List<DifficultyLevel> HARD_AND_ABOVE = Arrays.stream(DifficultyLevel.buttonOrder())
             .filter(level -> level.ordinal() >= DifficultyLevel.HARD.ordinal())
             .toList();

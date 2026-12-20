@@ -19,7 +19,11 @@
   "difficulty_overhaul.mode.grandmaster.info": "敌对生物造成的伤害和生命值提高2.25倍，护甲几乎坚不可摧，索敌视野也更远。饥饿值会下降，生命值会被消耗殆尽。",
   "difficulty_overhaul.mode.god": "神明",
   "difficulty_overhaul.mode.god.info": "整个世界都在与你为敌。生物造成2.5倍伤害，护甲坚不可摧，索敌视野也更远，饥饿也永不停歇。唯有强者方能幸存。",
-  "difficulty_overhaul.commands.invalid_mode": "未知的难度模式。可用模式：peaceful, casual, easy, normal, advanced, hard, expert, master, grandmaster, god",
+  "difficulty_overhaul.mode.apocalypse": "天启",
+  "difficulty_overhaul.mode.apocalypse.info": "整个世界都在与你为敌。生物造成2.75倍伤害，拥有2.75倍生命与护甲，护甲结算后受到的伤害再降低25%。它们的感知可以穿透墙壁，受击时还会向同类传播仇恨。",
+  "difficulty_overhaul.mode.doomsday": "末日",
+  "difficulty_overhaul.mode.doomsday.info": "最后的审判。生物造成3倍伤害，拥有3倍生命与护甲，护甲结算后受到的伤害再降低50%；继承穿墙感知与仇恨传播。所有僵尸均可破门，增援不再逐代衰减，骷髅陷阱最多连发5波。",
+  "difficulty_overhaul.commands.invalid_mode": "未知的难度模式。可用模式：peaceful, casual, easy, normal, advanced, hard, expert, master, grandmaster, god, apocalypse, doomsday",
   "difficulty_overhaul.commands.difficulty_locked": "模式随难度自动演进期间难度已锁定，无法手动调整",
   "difficulty_overhaul.commands.world_difficulty_locked": "该世界的难度已被锁定：本次只应用倍率，世界难度保持不变",
   "difficulty_overhaul.difficulty_locked": "难度已锁定（自动演进期间无法手动调整）",
@@ -28,5 +32,10 @@
   "difficulty_overhaul.progression.max": "已处于最高难度模式，无法继续演进",
   "difficulty_overhaul.debug.mode": "难度模式：%s",
   "difficulty_overhaul.debug.mode_locked": "难度模式：%s（已锁定）",
-  "difficulty_overhaul.debug.mode_unknown": "难度模式：未同步"
+  "difficulty_overhaul.debug.mode_unknown": "难度模式：未同步",
+  "difficulty_overhaul.commands.progression_inactive": "自动演进当前未生效（总开关关闭，或当前为和平/末日难度）",
+  "difficulty_overhaul.commands.progression_max": "已处于最高难度模式，无法继续演进",
+  "difficulty_overhaul.commands.points_added": "已增加 %s 点，当前点数：%s / %s",
+  "difficulty_overhaul.commands.trigger_success": "已触发演进，当前难度模式：%s",
+  "difficulty_overhaul.commands.progression_cancelled": "本次演进被事件监听器取消"
 }
