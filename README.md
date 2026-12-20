@@ -156,7 +156,7 @@
 1.20.1 分支（Forge）与 1.21.1 功能完全对齐，仅以下差异：
 
 - 加载器 / 语言版本：1.20.1 为 Forge 47.x / Java 17（ForgeGradle 6 + MixinGradle 0.7.38），本分支为 NeoForge 21.1.251 / Java 21（ModDevGradle 2.0.147）。
-- 小僵尸概率：1.20.1 沿用 Forge 内置 `zombieBabyChance` 配置；本分支无内置配置，改由 `ZombieMixin` 注入 `getSpawnAsBabyOdds`，读取本模组新增的 `baby_zombie_chance` 配置项（默认 0.05）。
+- 小僵尸概率：已与 1.20.1 统一，由 `ZombieMixin` 注入 `getSpawnAsBabyOdds`，读取根级 `baby_zombie_chance`（默认 0.05），便于两个版本复用同一份配置片段。
 - `DifficultyInstance` 构造函数：1.20.1 为 `(Difficulty, Difficulty, long, long, float)`，本分支简化为 `(Difficulty, long, long, float)`，注入点不变。
 
 ## 许可与致谢
