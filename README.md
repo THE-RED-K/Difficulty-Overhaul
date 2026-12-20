@@ -13,7 +13,7 @@
 - **伤害判定还原为普通、避免双重计算**：玩家受伤时，世界难度读取被重定为普通，使伤害完全由“原始伤害 × 当前模式倍率”单一来源决定（普通模式即与原版普通难度一致）。
 - **特殊事件倍率下限（保底）**：按原版 `DifficultyInstance#getSpecialMultiplier()` 缩放的概率值（生物拾取战利品、僵尸点燃、骷髅陷阱马生成等）最终取值不低于按模式配置的下限——神明档恒满，休闲 / 和平档不做保底（随区块驻留时间自然浮动）。
 - **有效难度直算项保底**：对 `getEffectiveDifficulty()` 返回值做统一的线性保底（`max(原值, 2.0 + 2.0×下限)`），使直接读取有效难度的 3 处逻辑——僵尸点燃（概率 / 秒数）、尸壳饥饿时长、骷髅陷阱马触发——与特殊事件倍率保持完全一致的下限语义，无需逐项修改。
-- **僵尸概率配置化**：小僵尸概率（Forge 内置 `zombieBabyChance`，模组直接沿用）与僵尸鸡骑士概率（`zombie.chicken_jockey_chance`，替换原版 `finalizeSpawn` 中两处独立的 5% 掷骰）均可配置，可单独关闭。
+- **僵尸概率配置化**：小僵尸概率（根级 `baby_zombie_chance`，替换原版 `getSpawnAsBabyOdds` 固定 5% 掷骰）与僵尸鸡骑士概率（`zombie.chicken_jockey_chance`，替换原版 `finalizeSpawn` 中两处独立的 5% 掷骰）均可配置，可单独关闭。
 - **覆盖式难度按钮**：替换原版选项界面与创建世界界面中的难度按钮，提供覆盖全部模式的循环按钮；极限模式（Hardcore）下仅暴露困难及以上的模式。
 - **创建世界游戏规则预设**：新建 / 导入旧世界时自动为若干游戏规则设定默认值（保留背包、生物破坏、无差别愤怒等），进世界前即可在“游戏规则”界面查看并修改。
 - **模式随进度自动演进**：可选地按击杀 Boss 累积难度点数，攒满 10000 点（默认即 1 个 Boss）升 1 档（和平自动禁用、末日静默失效并释放自动演进锁、难度锁定可选；点数与每档阈值均支持 1 位小数，最低 0.1 点/杀即 10 万杀一档）。
@@ -101,7 +101,7 @@
 - “获得新物品”触发**有意不实现**：FTB Quests（FTBQ）已有成熟的新物品检测与任务系统，重复造轮子维护成本高且难以覆盖所有获取路径；需要时请在 FTBQ 用物品任务检测，并由任务奖励命令调用 `/difficultyoverhaul addpoints <点数>` 或 `/difficultyoverhaul trigger`。
 - 指令：`/difficultyoverhaul addpoints <点数>` 直接增加演进点数并按阈值结算升档（参数范围 0.1–1000000000）；`/difficultyoverhaul trigger` 不消耗点数直接触发一次演进（仍会派发 `DifficultyProgressionEvent`，可被取消，末日封顶）。两条指令均需权限 2，且仅在自动演进生效时可用（总开关开启、非和平、非末日）。
 - `compat.override_vanilla_difficulty_command`：是否接管原版 `/difficulty`（默认 **false**）。关闭时原版命令保持原样、本模组只用 `/difficultyoverhaul`；开启后取消原版注册，`/difficulty` 成为等价别名。改动需重进世界。
-- 小僵尸概率（`zombieBabyChance`）：由 Forge 内置配置提供，模组不重复定义。
+- `baby_zombie_chance`：小僵尸生成概率（0.0–1.0，默认 0.05），替换原版 `getSpawnAsBabyOdds` 固定 5% 掷骰；设为 0.0 时小僵尸彻底不再生成。
 
 客户端配置文件 `config/difficulty_overhaul-client.toml`：
 
@@ -152,10 +152,10 @@
 
 ## 与 1.21.1 分支的差异
 
-1.21.1 分支（NeoForge）与 1.20.1 功能完全对齐，仅以下差异：
+1.21.1 分支（NeoForge）与 1.20.1 功能完全对齐，仅以下差异与对齐说明：
 
 - 加载器 / 语言版本：NeoForge 21.x / Java 21（ModDevGradle），1.20.1 为 Forge 47.x / Java 17（ForgeGradle）。
-- 小僵尸概率：1.21.1 无 Forge 内置 `zombieBabyChance` 配置，改由 `ZombieMixin` 注入 `getSpawnAsBabyOdds`，读取本模组新增的 `baby_zombie_chance` 配置项（默认 0.05）。
+- 小僵尸概率：已与 1.21.1 统一，由 `ZombieMixin` 注入 `getSpawnAsBabyOdds`，读取根级 `baby_zombie_chance`（默认 0.05）；不再沿用 Forge 内置 `zombieBabyChance`，以便两个版本复用同一份配置片段。
 
 ## 许可与致谢
 
