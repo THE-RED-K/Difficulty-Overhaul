@@ -222,3 +222,12 @@ tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += ['-Xlint:-removal']
     options.compilerArgs += ['-AdisableTargetValidator=true']
 }
+
+// MixinGradle 的 addMixinsToJar / addMixinsToJarJar 依赖编译期由 Mixin AP 生成的
+// build/tmp/compileJava/compileJava-refmap.json，但该文件不在 compileJava 的缓存产物中。
+// 若 compileJava 命中 Gradle build cache（FROM-CACHE），build 目录里不会生成 refmap，
+// 打出的两个 jar 都会缺少 difficulty_overhaul.refmap.json；生产环境运行时 Mixin 找不到
+// SRG 映射，会在 PlayerHurtMixin 等注入点直接崩溃。这里禁用该任务的构建缓存。
+tasks.named('compileJava', JavaCompile).configure {
+    outputs.cacheIf { false }
+}
